@@ -7,7 +7,8 @@ const name = "com.fb_control.bridge.json";
 if (process.platform !== "linux") throw new Error("This installer currently supports Linux only");
 const browser = process.env.FB_CONTROL_BROWSER || "google-chrome";
 if (!/^(google-chrome|google-chrome-for-testing|chromium)$/.test(browser)) throw new Error("Unsupported FB_CONTROL_BROWSER");
-const targetDir = path.join(os.homedir(), `.config/${browser}/NativeMessagingHosts`);
+const configRoot = process.env.CHROME_CONFIG_HOME || process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+const targetDir = path.join(configRoot, browser, "NativeMessagingHosts");
 const target = path.join(targetDir, name);
 if (process.argv.includes("--uninstall")) {
   fs.rmSync(target, { force: true });

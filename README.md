@@ -6,10 +6,10 @@ The extension does not contain credentials, call Facebook APIs, load remote code
 
 ## Architecture
 
-Chrome MV3 service workers cannot listen on TCP ports. A small dependency-free Node.js bridge therefore listens on `127.0.0.1:19850`. The extension service worker connects to `/extension` as a WebSocket client; AI agents connect to `/` and send JSON-RPC requests. The bridge correlates responses without inspecting or storing page data.
+Chrome MV3 service workers cannot listen on TCP ports. A small dependency-free Node.js bridge listens on `127.0.0.1:19850`. The service worker talks to the registered native host through Chrome Native Messaging; that host connects to the bridge's extension endpoint. AI agents connect to `/` and send JSON-RPC requests.
 
 ```text
-AI client -> ws://127.0.0.1:19850 -> MV3 service worker -> content script -> page DOM
+AI client -> loopback bridge -> native host -> MV3 service worker -> content script -> page DOM
 ```
 
 ## Requirements and installation
@@ -23,7 +23,7 @@ AI client -> ws://127.0.0.1:19850 -> MV3 service worker -> content script -> pag
    ```
 
 3. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `extension/` directory.
-4. Chrome opens the **FB Control setup** page. Click **Allow and connect**, then approve Chrome's Local Network Access prompt. If the page is closed, click the extension toolbar icon or its **Extension options** link to reopen it.
+4. Chrome opens the **FB Control setup** page. Click **Connect**. If the page is closed, click the extension toolbar icon or its **Extension options** link to reopen it.
 5. Open and sign in to `https://www.facebook.com/` and/or `https://www.messenger.com/` in normal tabs.
 6. If those pages were already open when the extension was installed or reloaded, refresh them once so the content scripts are injected.
 
@@ -31,7 +31,7 @@ Chrome 147+ can block extension-origin WebSockets to loopback behind Local Netwo
 
 The installer currently supports Linux user-scope Chrome. For Chrome for Testing use `FB_CONTROL_BROWSER=google-chrome-for-testing npm run native:install`. Remove the registration with `npm run native:uninstall` (using the same environment variable when applicable).
 
-To use another port, start with `FB_CONTROL_PORT=19851 npm start` and change `BRIDGE_URL` in `extension/background.js` to the same port before reloading the extension.
+The installed host and bridge default to port 19850. Custom ports are intended for controlled tests where both Chrome (and therefore its native-host child) and the bridge inherit the same `FB_CONTROL_PORT` value.
 
 ## JSON-RPC API
 
@@ -93,9 +93,9 @@ Standard JSON-RPC errors are used where applicable:
 ## Security and privacy
 
 - The bridge binds only to IPv4 loopback (`127.0.0.1`), not the LAN.
-- WebSocket upgrade origins are fail-closed: `/extension` and the one-shot `/consent` probe accept only this build's stable, public-key-derived extension origin (`chrome-extension://bbfgcblmbpkmgpihncnajcpbdnpejpfd`). The AI endpoint accepts only originless non-browser clients. Other extensions and ordinary web pages receive HTTP 403.
+- The native-host manifest allows only this build's stable extension origin (`chrome-extension://bbfgcblmbpkmgpihncnajcpbdnpejpfd/`). Its bridge WebSocket uses the same exact origin. The AI endpoint accepts only originless non-browser clients.
 - There are no API keys, cookies, credential extraction, analytics, tracking, `eval`, remote code, or external dependencies.
-- The manifest grants `tabs`, local `storage` for the consent-completed flag, and host access to Facebook, Messenger, and the explicit loopback bridge origin.
+- The manifest grants `nativeMessaging`, `tabs`, local `storage` for the setup-completed flag, and host access to Facebook and Messenger.
 - Any local process can connect to the loopback port. Run the bridge only on a trusted machine and stop it when unused.
 - This tool automates a user session and may be affected by Facebook terms, rate limits, account protections, accessibility labels, and UI changes. Use conservatively.
 
