@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<body>
+  <main role="feed">
+    <article role="article" data-fixture="first">
+      <header><h2><a role="link" href="/people/Ada-Test/10001">Ada Test</a></h2></header>
+      <div data-ad-preview="message" dir="auto">A sanitized first post.</div>
+      <a aria-label="12 August at 09:30" href="/Ada-Test/posts/555?__cft__=tracking&amp;comment_id=9">12m</a>
+    </article>
+    <div role="article" data-fixture="duplicate">
+      <header><h2><a role="link" href="/people/Ada-Test/10001">Ada Test</a></h2></header>
+      <div data-ad-preview="message" dir="auto">A sanitized first post.</div>
+      <a aria-label="12 August at 09:30" href="/Ada-Test/posts/555?__tn__=tracking">12m</a>
+    </div>
+    <article role="article" data-fixture="fallback">
+      <h3><a role="link" href="/people/Grace-Test/10002">Grace Test</a></h3>
+      <div dir="auto">Fallback text selected without an unstable class.</div>
+      <a title="Yesterday" href="/story.php?story_fbid=777&amp;id=10002&amp;ref=tracking">Yesterday</a>
+    </article>
+    <article role="article" aria-hidden="true" data-fixture="hidden">
+      <h2><a role="link">Hidden Person</a></h2>
+      <div data-ad-preview="message">This must not be returned.</div>
+    </article>
+  </main>
+</body>
+</html>

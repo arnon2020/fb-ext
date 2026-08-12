@@ -1,0 +1,14 @@
+{
+  "name": "fb-control-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local JSON-RPC bridge and MV3 extension for Facebook control",
+  "scripts": {
+    "start": "node bridge/server.js",
+    "test": "node --test",
+    "check": "node tests/check.js && node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
