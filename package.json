@@ -8,6 +8,7 @@
     "native:install": "node native/install.js",
     "native:uninstall": "node native/install.js --uninstall",
     "smoke:native": "node tests/smoke-native.js",
+    "smoke:policy": "node tests/smoke-policy.js",
     "test": "node --test",
     "check": "node tests/check.js && node --test"
   },
