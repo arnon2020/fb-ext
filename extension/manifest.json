@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "Locally control Facebook and Messenger through an explicit JSON-RPC bridge.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAws5c4+A+AY0PeNksKL/NCRGLFELm0htU/Vg5RIVNxM2zWYQvzWFbwpXcPkxm5s4dXGCIt7UFc2d48NSVG4zHSWzM6PjivZnpq49td70Jd8O1k3ZJ1WPfbzG13n6ff8NCw9VcUXcVsX63PgItDEPJjLv7OjGRTT7ne9pXjhYq/eQzRWLKxt0Rdj2aQcT/qRzozjS3Lye7Byd8Yla+L1jhd31giWAQFPKip8aENEZ9AIEYOCK959vsA1BIfpotF+679rAOUxhFowwtoO90nwiHICQbjRjd9TI643RifuwQbLh08MaeE6sSylMGQIpNzkioQ4AkGAW+mf3THkXhBXAcGQIDAQAB",
-  "permissions": ["storage", "tabs"],
+  "permissions": ["storage", "tabs", "nativeMessaging"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "https://www.facebook.com/*",

@@ -1,0 +1,7 @@
+{
+  "name": "com.fb_control.bridge",
+  "description": "FB Control local bridge transport",
+  "path": "HOST_PATH_REPLACED_BY_INSTALLER",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://bbfgcblmbpkmgpihncnajcpbdnpejpfd/"]
+}

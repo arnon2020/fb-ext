@@ -15,8 +15,8 @@
   </head>
   <body>
     <h1>Connect the local bridge</h1>
-    <p>Start the bridge, then allow this extension to connect only to <code>127.0.0.1:19850</code>. Chrome requires this one-time approval before its background worker may use loopback.</p>
-    <button id="connect" type="button">Allow and connect</button>
+    <p>Install the native bridge host, start the bridge, then connect. The native transport avoids exposing the extension to local-network web permissions.</p>
+    <button id="connect" type="button">Connect</button>
     <p id="status" role="status" aria-live="polite">Not connected.</p>
     <script src="setup.js"></script>
   </body>

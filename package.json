@@ -5,6 +5,9 @@
   "description": "Local JSON-RPC bridge and MV3 extension for Facebook control",
   "scripts": {
     "start": "node bridge/server.js",
+    "native:install": "node native/install.js",
+    "native:uninstall": "node native/install.js --uninstall",
+    "smoke:native": "node tests/smoke-native.js",
     "test": "node --test",
     "check": "node tests/check.js && node --test"
   },

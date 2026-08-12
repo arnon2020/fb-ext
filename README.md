@@ -15,9 +15,10 @@ AI client -> ws://127.0.0.1:19850 -> MV3 service worker -> content script -> pag
 ## Requirements and installation
 
 1. Install Node.js 18 or newer.
-2. Start the local bridge from this repository:
+2. Install the Native Messaging host and start the local bridge:
 
    ```bash
+   npm run native:install
    npm start
    ```
 
@@ -26,9 +27,9 @@ AI client -> ws://127.0.0.1:19850 -> MV3 service worker -> content script -> pag
 5. Open and sign in to `https://www.facebook.com/` and/or `https://www.messenger.com/` in normal tabs.
 6. If those pages were already open when the extension was installed or reloaded, refresh them once so the content scripts are injected.
 
-Chrome 147+ applies Local Network Access (LNA) permission checks to loopback WebSockets. A service worker cannot display that permission prompt itself, so the setup page first makes a user-initiated probe from a visible extension document. Once approved, the extension stores only that completed-setup flag locally; this lets an evicted MV3 worker reconnect when Chrome wakes it again. The service worker also reconnects if the bridge restarts and sends a 20-second heartbeat. `GET http://127.0.0.1:19850/health` returns HTTP 200 when the extension is connected and 503 otherwise.
+Chrome 147+ can block extension-origin WebSockets to loopback behind Local Network Access. The extension therefore uses Chrome Native Messaging to reach a narrowly registered local host, which forwards messages to the loopback bridge. The host manifest allows only this extension's stable ID. The service worker reconnects if the host or bridge restarts. `GET http://127.0.0.1:19850/health` returns HTTP 200 when connected and 503 otherwise.
 
-If Chrome previously denied access, open `chrome://settings/content/localNetworkAccess`, remove the blocked entry for **FB Control**, then repeat step 4. Do not disable LNA globally.
+The installer currently supports Linux user-scope Chrome. For Chrome for Testing use `FB_CONTROL_BROWSER=google-chrome-for-testing npm run native:install`. Remove the registration with `npm run native:uninstall` (using the same environment variable when applicable).
 
 To use another port, start with `FB_CONTROL_PORT=19851 npm start` and change `BRIDGE_URL` in `extension/background.js` to the same port before reloading the extension.
 
@@ -105,6 +106,7 @@ Run static checks, bridge frame-parser and origin-policy tests, the full in-proc
 ```bash
 npm test
 npm run check
+npm run smoke:native
 ```
 
 Automated checks cannot prove current Facebook DOM compatibility. Before relying on it, perform a browser smoke test: load the unpacked extension with no errors, refresh both sites, call all four methods, compare extracted content to the visible UI, and send a harmless message to a test conversation you control.

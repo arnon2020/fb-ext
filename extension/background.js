@@ -1,8 +1,8 @@
-const BRIDGE_URL = "ws://127.0.0.1:19850/extension";
+const NATIVE_HOST = "com.fb_control.bridge";
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 
-let socket;
+let nativePort;
 let reconnectDelay = RECONNECT_MIN_MS;
 let reconnectTimer;
 let heartbeatTimer;
@@ -68,24 +68,16 @@ async function dispatch(request) {
   }
 }
 
-async function onSocketMessage(event) {
-  let request;
-  try {
-    request = JSON.parse(event.data);
-  } catch (_error) {
-    socket?.send(JSON.stringify({ jsonrpc: "2.0", id: null, error: rpcError(-32700, "Parse error") }));
-    return;
-  }
-
+async function onNativeMessage(request) {
   if (request.id === undefined) return;
   try {
     const result = await dispatch(request);
-    socket?.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    nativePort?.postMessage({ jsonrpc: "2.0", id: request.id, result });
   } catch (error) {
     const normalized = error && typeof error.code === "number"
       ? error
       : rpcError(-32603, "Internal error", String(error));
-    socket?.send(JSON.stringify({ jsonrpc: "2.0", id: request.id ?? null, error: normalized }));
+    nativePort?.postMessage({ jsonrpc: "2.0", id: request.id ?? null, error: normalized });
   }
 }
 
@@ -96,23 +88,28 @@ function scheduleReconnect() {
 }
 
 function connect() {
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
-  socket = new WebSocket(BRIDGE_URL);
-  socket.addEventListener("open", () => {
+  if (nativePort) return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative(NATIVE_HOST);
+    nativePort = port;
+  } catch (_error) {
+    return scheduleReconnect();
+  }
+  port.onMessage.addListener((message) => {
     reconnectDelay = RECONNECT_MIN_MS;
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(() => {
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ jsonrpc: "2.0", method: "extension_heartbeat" }));
-      }
-    }, 20000);
+    onNativeMessage(message);
   });
-  socket.addEventListener("message", onSocketMessage);
-  socket.addEventListener("close", () => {
+  port.onDisconnect.addListener(() => {
+    if (nativePort !== port) return;
+    console.error("Native bridge disconnected", chrome.runtime.lastError?.message || "unknown reason");
+    nativePort = undefined;
     clearInterval(heartbeatTimer);
     scheduleReconnect();
   });
-  socket.addEventListener("error", () => socket.close());
+  heartbeatTimer = setInterval(() => {
+    if (nativePort === port) port.postMessage({ jsonrpc: "2.0", method: "extension_heartbeat" });
+  }, 20000);
 }
 
 async function connectIfAuthorized() {
@@ -123,9 +120,11 @@ async function connectIfAuthorized() {
 chrome.runtime.onMessage.addListener(async (message) => {
   if (message?.type !== "bridge_connect") return;
   await chrome.storage.local.set({ bridgeConsentGranted: true });
-  if (socket) {
-    socket.close();
-    socket = undefined;
+  if (nativePort) {
+    const oldPort = nativePort;
+    nativePort = undefined;
+    clearInterval(heartbeatTimer);
+    oldPort.disconnect();
   }
   clearTimeout(reconnectTimer);
   connect();
