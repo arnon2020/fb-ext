@@ -344,6 +344,17 @@ async function dispatch(request) {
     });
     if (!response) throw new Error("Content script returned no response");
     if (response.error) throw rpcError(response.error.code || -32010, response.error.message, response.error.data);
+    if (request.method === "get_unread_counts") {
+      const messengerTab = await prepareTab({
+        urls: ["*://*.messenger.com/*"],
+        openUrl: "https://www.messenger.com/"
+      });
+      const messengerResponse = await sendContentMessage(messengerTab.id, { action: "get_unread_message_count", params: {} });
+      if (!messengerResponse?.result || !Number.isFinite(messengerResponse.result.messages)) {
+        throw new Error("Messenger content script returned no unread message count");
+      }
+      return { ...response.result, messages: messengerResponse.result.messages };
+    }
     return response.result;
   } catch (error) {
     if (error && typeof error.code === "number") throw error;

@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Unread message counts now come from Messenger's localized chat badge, and `list_chats` marks each rendered conversation with `unread`.
 - Messenger conversation extraction now targets current thread-list rows instead of generic sidebar navigation links.
 - Messenger message extraction now reads `role=log` article nodes and their localized accessibility metadata.
 - Messenger's Lexical composer now receives one native controlled edit, preventing duplicated draft text and send timeouts.

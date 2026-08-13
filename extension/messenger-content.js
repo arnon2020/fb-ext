@@ -28,6 +28,43 @@
     return null;
   }
 
+  function unreadCountFromLabel(value) {
+    const label = clean(value);
+    const patterns = [
+      /(?:chat|chats|แชท)\s*[·,:-]?\s*(\d[\d,.]*)\s*(?:unread|ยังไม่ได้อ่าน)/i,
+      /(?:chat|chats|แชท).*?(?:unread|ยังไม่ได้อ่าน)\s*(\d[\d,.]*)/i
+    ];
+    for (const pattern of patterns) {
+      const match = label.match(pattern);
+      if (match) return Number(match[1].replaceAll(",", "")) || 0;
+    }
+    return 0;
+  }
+
+  function unreadMessageCount(doc = document) {
+    let largest = 0;
+    for (const node of doc.querySelectorAll("[aria-label]")) {
+      largest = Math.max(largest, unreadCountFromLabel(node.getAttribute?.("aria-label")));
+    }
+    return largest;
+  }
+
+  function rowIsUnread(row, link) {
+    const labels = [row, link, ...Array.from(row.querySelectorAll?.("[aria-label]") || [])]
+      .map((node) => clean(node?.getAttribute?.("aria-label"))).join(" ");
+    if (/(?:unread|ยังไม่ได้อ่าน)/i.test(labels)) return true;
+    if (row.getAttribute?.("data-unread") === "true") return true;
+    const view = row.ownerDocument?.defaultView;
+    if (typeof view?.getComputedStyle !== "function") return false;
+    return Array.from(row.querySelectorAll?.("span") || []).some((node) => {
+      if (clean(node.textContent)) return false;
+      const style = view.getComputedStyle(node);
+      const rect = node.getBoundingClientRect?.();
+      return rect?.width >= 6 && rect.width <= 14 && rect.height >= 6 && rect.height <= 14 &&
+        Number.parseFloat(style.borderRadius) >= rect.width && style.backgroundColor !== "rgba(0, 0, 0, 0)";
+    });
+  }
+
   function extractChats(doc = document) {
     const listRoot = first(doc, [
       "[data-pagelet='MWThreadListContent']",
@@ -50,7 +87,7 @@
       const usefulLabel = /^(?:chat(?:\s|·|:)|แชท)/i.test(label) ? "" : label;
       const name = usefulLabel || parts[0] || clean(link.textContent);
       const preview = parts.find((part) => part !== name && part !== "·") || "";
-      return { id: hrefId(link.href), name, preview, href: link.href };
+      return { id: hrefId(link.href), name, preview, href: link.href, unread: rowIsUnread(row, link) };
     }).filter((chat) => {
       if (!chat.id || seen.has(chat.id)) return false;
       seen.add(chat.id);
@@ -313,6 +350,10 @@
         sendResponse({ result: contactsFromChats(extractChats(doc)) });
         return false;
       }
+      if (message.action === "get_unread_message_count") {
+        sendResponse({ result: { messages: unreadMessageCount(doc), url: location.href } });
+        return false;
+      }
       if (message.action === "open_chat") {
         openChat(message.params).then(
           (result) => sendResponse({ result }),
@@ -340,7 +381,7 @@
     });
   }
 
-  const api = { clean, hrefId, extractChats, contactsFromChats, extractMessages, messageContainer, findComposer, resolveChat, setComposerText, selectChat, openChat, sendReply };
+  const api = { clean, hrefId, unreadCountFromLabel, unreadMessageCount, extractChats, contactsFromChats, extractMessages, messageContainer, findComposer, resolveChat, setComposerText, selectChat, openChat, sendReply };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined" && typeof chrome !== "undefined" && chrome.runtime) install();
 })();

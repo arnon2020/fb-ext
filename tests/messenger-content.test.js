@@ -15,8 +15,8 @@ const {
 
 test("extracts and de-duplicates the visible conversation list", () => {
   assert.deepEqual(messenger.extractChats(conversationFixture()), [
-    { id: "1001", name: "Alice", preview: "See you tomorrow", href: "https://www.messenger.com/t/1001" },
-    { id: "group:42", name: "Bob's group", preview: "Bob", href: "https://www.messenger.com/t/group%3A42" }
+    { id: "1001", name: "Alice", preview: "See you tomorrow", href: "https://www.messenger.com/t/1001", unread: false },
+    { id: "group:42", name: "Bob's group", preview: "Bob", href: "https://www.messenger.com/t/group%3A42", unread: false }
   ]);
 });
 
@@ -33,10 +33,18 @@ test("extracts current Messenger thread rows instead of generic navigation links
       id: "9490517984378986",
       name: "Phetcharat Arnon",
       preview: "Latest message",
-      href: "https://www.messenger.com/e2ee/t/9490517984378986/"
+      href: "https://www.messenger.com/e2ee/t/9490517984378986/",
+      unread: false
     },
-    { id: "1001", name: "Alice", preview: "See you tomorrow", href: "https://www.messenger.com/t/1001/" }
+    { id: "1001", name: "Alice", preview: "See you tomorrow", href: "https://www.messenger.com/t/1001/", unread: true }
   ]);
+});
+
+test("reads the Messenger unread badge from localized chat navigation labels", () => {
+  const labels = ["แชท · 3 ยังไม่ได้อ่าน", "คำขอ · 8 ยังไม่ได้อ่าน", "Chats, 2 unread"]
+    .map((label) => ({ getAttribute() { return label; } }));
+  const doc = { querySelectorAll() { return labels; } };
+  assert.equal(messenger.unreadMessageCount(doc), 3);
 });
 
 test("resolves a visible chat by exact id or case-insensitive exact name", () => {

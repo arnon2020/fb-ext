@@ -60,7 +60,7 @@ function currentMessengerFixture() {
   const selfRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [
     node({ text: "Phetcharat Arnon" }), node({ text: "Latest message" }), node({ text: "·" }), node({ text: "1 week" })
   ] } });
-  const otherRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [
+  const otherRow = node({ attrs: { "data-unread": "true" }, selectors: { "span[dir='auto'], div[dir='auto']": [
     node({ text: "Alice" }), node({ text: "See you tomorrow" }), node({ text: "·" }), node({ text: "2 days" })
   ] } });
   const self = node({

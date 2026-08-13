@@ -263,11 +263,21 @@ for (const [method, params] of [
   });
 }
 
-test("get_unread_counts reuses an existing Facebook tab without navigation", async () => {
-  const background = await loadBackground({ bridgeConsentGranted: true, tabs: [{ id: 12, url: "https://www.facebook.com/" }] });
+test("get_unread_counts combines Facebook notification and Messenger unread counts", async () => {
+  const background = await loadBackground({
+    bridgeConsentGranted: true,
+    tabs: [{ id: 12, url: "https://www.facebook.com/" }, { id: 13, url: "https://www.messenger.com/" }],
+    sendMessage(tabId, message) {
+      if (message.action === "fb_control_ping") return { ready: true };
+      if (message.action === "get_unread_counts") return { result: { notifications: 4, messages: 0, url: "https://www.facebook.com/" } };
+      if (message.action === "get_unread_message_count") return { result: { messages: 3, url: "https://www.messenger.com/" } };
+      throw new Error(`Unexpected action ${message.action} for tab ${tabId}`);
+    }
+  });
   const response = await rpc(background, "get_unread_counts");
-  assert.equal(response.result.action, "get_unread_counts");
+  assert.deepEqual(JSON.parse(JSON.stringify(response.result)), { notifications: 4, messages: 3, url: "https://www.facebook.com/" });
   assert.equal((await background.chrome.tabs.get(12)).url, "https://www.facebook.com/");
+  assert.equal((await background.chrome.tabs.get(13)).url, "https://www.messenger.com/");
 });
 
 test("tab removal while loading fails promptly and cleans listeners", async () => {
