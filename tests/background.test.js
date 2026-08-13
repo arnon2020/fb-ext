@@ -71,6 +71,12 @@ async function loadBackground(options = {}) {
         existingTabs.push(tab);
         return tab;
       },
+      async update(tabId, updateProperties) {
+        const tab = existingTabs.find((candidate) => candidate.id === tabId);
+        if (!tab) throw new Error("No tab with id");
+        Object.assign(tab, updateProperties, { status: "complete" });
+        return tab;
+      },
       async get(tabId) {
         if (options.getError) throw options.getError;
         const tab = existingTabs.find((candidate) => candidate.id === tabId);
@@ -194,6 +200,44 @@ test("existing read_feed auto-opens Facebook and retries content readiness witho
   assert.deepEqual(response.result.posts, []);
   assert.equal(background.sentMessages.filter(({ message }) => message.action === "read_feed").length, 1);
 });
+
+for (const [method, params, expectedUrl] of [
+  ["list_groups", undefined, "https://www.facebook.com/groups/"],
+  ["read_group_feed", { group_id: "12345", limit: 2 }, "https://www.facebook.com/groups/12345/"],
+  ["read_post", { post_url: "https://www.facebook.com/groups/12345/posts/67890/", comment_limit: 4 }, "https://www.facebook.com/groups/12345/posts/67890/"],
+  ["search_in_group", { group_id: "my.group", query: "hello world", limit: 3 }, "https://www.facebook.com/groups/my.group/search/?q=hello%20world"],
+  ["search_groups", { query: "robot clubs", limit: 5 }, "https://www.facebook.com/search/groups/?q=robot%20clubs"],
+  ["join_group", { group_id: "12345", confirm: true }, "https://www.facebook.com/groups/12345/"]
+]) {
+  test(`${method} navigates an existing Facebook tab and forwards params`, async () => {
+    const background = await loadBackground({ bridgeConsentGranted: true, tabs: [{ id: 9, url: "https://www.facebook.com/" }] });
+    const response = await rpc(background, method, params);
+    const tab = await background.chrome.tabs.get(9);
+    assert.equal(tab.url, expectedUrl);
+    assert.equal(response.result.action, method);
+    assert.deepEqual(JSON.parse(JSON.stringify(response.result.params)), params || {});
+  });
+}
+
+for (const [method, params] of [
+  ["read_group_feed", {}],
+  ["read_group_feed", { group_id: "bad/id" }],
+  ["search_in_group", { group_id: "123", query: "" }],
+  ["read_post", { post_url: "https://evil.example/groups/1/posts/2" }],
+  ["read_post", { post_url: "https://www.facebook.com/groups/1" }],
+  ["search_groups", { query: "" }],
+  ["join_group", { group_id: "123" }],
+  ["join_group", { group_id: "bad/id", confirm: true }],
+  ["join_group", { group_id: "123", group_url: "https://www.facebook.com/groups/123/", confirm: true }],
+  ["join_group", { group_url: "https://evil.example/groups/123/", confirm: true }]
+]) {
+  test(`${method} rejects unsafe or missing navigation params`, async () => {
+    const background = await loadBackground({ bridgeConsentGranted: true });
+    const response = await rpc(background, method, params);
+    assert.equal(response.error.code, -32602);
+    assert.equal(background.createdTabs.length, 0);
+  });
+}
 
 test("tab removal while loading fails promptly and cleans listeners", async () => {
   const background = await loadBackground({ bridgeConsentGranted: true, createdStatus: "loading" });

@@ -27,6 +27,44 @@ const METHODS = {
     openUrl: "https://www.facebook.com/",
     action: "read_feed"
   },
+  list_groups: {
+    urls: ["*://*.facebook.com/*"],
+    openUrl: "https://www.facebook.com/groups/",
+    action: "list_groups",
+    navigate: true
+  },
+  read_group_feed: {
+    urls: ["*://*.facebook.com/*"],
+    action: "read_group_feed",
+    buildUrl: (params) => `https://www.facebook.com/groups/${encodeURIComponent(params.group_id.trim())}/`,
+    navigate: true
+  },
+  read_post: {
+    urls: ["*://*.facebook.com/*"],
+    action: "read_post",
+    buildUrl: (params) => normalizedPostUrl(params.post_url),
+    navigate: true
+  },
+  search_in_group: {
+    urls: ["*://*.facebook.com/*"],
+    action: "search_in_group",
+    buildUrl: (params) => `https://www.facebook.com/groups/${encodeURIComponent(params.group_id.trim())}/search/?q=${encodeURIComponent(params.query.trim())}`,
+    navigate: true
+  },
+  search_groups: {
+    urls: ["*://*.facebook.com/*"],
+    action: "search_groups",
+    buildUrl: (params) => `https://www.facebook.com/search/groups/?q=${encodeURIComponent(params.query.trim())}`,
+    navigate: true
+  },
+  join_group: {
+    urls: ["*://*.facebook.com/*"],
+    action: "join_group",
+    buildUrl: (params) => params.group_id
+      ? `https://www.facebook.com/groups/${encodeURIComponent(params.group_id.trim())}/`
+      : normalizedGroupUrl(params.group_url),
+    navigate: true
+  },
   list_chats: {
     urls: ["*://*.messenger.com/*"],
     openUrl: "https://www.messenger.com/",
@@ -109,10 +147,14 @@ async function waitForContentReady(tabId, timeoutMs = CONTENT_READY_TIMEOUT_MS) 
   throw new Error(`Timed out waiting for the page content script${lastError ? `: ${lastError.message || lastError}` : ""}`);
 }
 
-async function prepareTab(route, alwaysCreate = false) {
+async function prepareTab(route, params = {}, alwaysCreate = false) {
+  const targetUrl = route.buildUrl ? route.buildUrl(params) : route.openUrl;
   let tab = alwaysCreate ? null : await findTargetTab(route.urls);
-  if (!tab) tab = await chrome.tabs.create({ url: route.openUrl, active: true });
+  if (!tab) tab = await chrome.tabs.create({ url: targetUrl, active: true });
   if (!tab?.id) throw new Error("Chrome did not return a usable tab");
+  if (route.navigate && targetUrl) {
+    tab = await chrome.tabs.update(tab.id, { url: targetUrl, active: true });
+  }
   tab = await waitForTabComplete(tab.id);
   await waitForContentReady(tab.id);
   return tab;
@@ -132,10 +174,58 @@ function validateParams(method, params) {
   if (params !== undefined && (params === null || typeof params !== "object" || Array.isArray(params))) {
     throw rpcError(-32602, `${method} params must be an object`);
   }
-  if (method !== "open_chat") return;
-  const hasId = typeof params?.chat_id === "string" && params.chat_id.trim() !== "";
-  const hasName = typeof params?.chat_name === "string" && params.chat_name.trim() !== "";
-  if (hasId === hasName) throw rpcError(-32602, "open_chat requires exactly one of params.chat_id or params.chat_name");
+  if (method === "open_chat") {
+    const hasId = typeof params?.chat_id === "string" && params.chat_id.trim() !== "";
+    const hasName = typeof params?.chat_name === "string" && params.chat_name.trim() !== "";
+    if (hasId === hasName) throw rpcError(-32602, "open_chat requires exactly one of params.chat_id or params.chat_name");
+  }
+  if (["read_group_feed", "search_in_group"].includes(method)) {
+    if (typeof params?.group_id !== "string" || !/^[\w.-]+$/u.test(params.group_id.trim())) {
+      throw rpcError(-32602, `${method} requires a valid params.group_id`);
+    }
+  }
+  if (method === "search_in_group" && (typeof params?.query !== "string" || !params.query.trim())) {
+    throw rpcError(-32602, "search_in_group requires a non-empty params.query");
+  }
+  if (method === "search_groups" && (typeof params?.query !== "string" || !params.query.trim())) {
+    throw rpcError(-32602, "search_groups requires a non-empty params.query");
+  }
+  if (method === "join_group") {
+    const hasId = typeof params?.group_id === "string" && params.group_id.trim() !== "";
+    const hasUrl = typeof params?.group_url === "string" && params.group_url.trim() !== "";
+    if (hasId === hasUrl) throw rpcError(-32602, "join_group requires exactly one of params.group_id or params.group_url");
+    if (hasId && !/^[\w.-]+$/u.test(params.group_id.trim())) throw rpcError(-32602, "join_group requires a valid params.group_id");
+    if (hasUrl) normalizedGroupUrl(params.group_url);
+    if (params?.confirm !== true) throw rpcError(-32602, "join_group requires explicit params.confirm=true");
+  }
+  if (method === "read_post") normalizedPostUrl(params?.post_url);
+}
+
+function normalizedGroupUrl(value) {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(url.hostname)) throw new Error("not Facebook HTTPS");
+    const match = url.pathname.match(/^\/groups\/([\w.-]+)\/?$/u);
+    if (!match) throw new Error("not a group URL");
+    return `https://www.facebook.com/groups/${match[1]}/`;
+  } catch (_error) {
+    throw rpcError(-32602, "join_group requires a valid Facebook group URL");
+  }
+}
+
+function normalizedPostUrl(value) {
+  if (typeof value !== "string" || !value.trim()) throw rpcError(-32602, "read_post requires params.post_url");
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(url.hostname)) throw new Error("not Facebook HTTPS");
+    if (!/(?:\/posts\/|\/permalink\/|story_fbid=|\/videos\/|\/reel\/)/i.test(`${url.pathname}${url.search}`)) {
+      throw new Error("not a Facebook post URL");
+    }
+    url.hash = "";
+    return url.href;
+  } catch (_error) {
+    throw rpcError(-32602, "read_post requires a valid Facebook post URL");
+  }
 }
 
 async function dispatch(request) {
@@ -147,7 +237,7 @@ async function dispatch(request) {
   validateParams(request.method, request.params);
 
   try {
-    const tab = await prepareTab(route, route.openOnly);
+    const tab = await prepareTab(route, request.params || {}, route.openOnly);
     if (route.openOnly) return { success: true, tab: { id: tab.id, url: tab.url } };
     const response = await sendContentMessage(tab.id, {
       action: route.action,

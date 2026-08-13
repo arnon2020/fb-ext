@@ -62,6 +62,32 @@ Extraction prefers semantic roles/ARIA and Facebook's descriptive rendering attr
 
 Result fields: `posts[]` with `id`, `author`, `text`, `timestamp`, and `permalink`; plus `count` and `url`.
 
+### Facebook Groups
+
+The Groups API uses the same Facebook content script and only reads rendered DOM. Navigation methods validate identifiers and URLs before changing the existing Facebook tab.
+
+```json
+{"jsonrpc":"2.0","id":10,"method":"list_groups"}
+{"jsonrpc":"2.0","id":11,"method":"read_group_feed","params":{"group_id":"123456789","limit":20}}
+{"jsonrpc":"2.0","id":12,"method":"read_post","params":{"post_url":"https://www.facebook.com/groups/123456789/posts/987654321/","comment_limit":20}}
+{"jsonrpc":"2.0","id":13,"method":"search_in_group","params":{"group_id":"123456789","query":"release notes","limit":20}}
+{"jsonrpc":"2.0","id":14,"method":"search_groups","params":{"query":"robotics","limit":20}}
+```
+
+`list_groups` returns visible joined groups with `id`, `name`, `member_count`, `url`, and `last_activity`. Fields unavailable in the rendered list, such as a hidden member count, are returned as `null` or an empty string rather than guessed.
+
+Group feed and search posts contain `author`, `text`, `timestamp`, `permalink`, `reactions_count`, and `comments_count`. `read_post` expands a visible “See more” control when present and returns the full rendered post, HTTP(S) media URLs, and currently rendered comments. It does not fetch hidden comment pages or call Facebook APIs.
+
+`search_groups` returns public search cards with `name`, `member_count`, `url`, `description`, `privacy`, and `category`; unavailable optional metadata is empty rather than inferred.
+
+`join_group` is consequential and fails closed unless the local client supplies explicit confirmation together with exactly one validated group selector:
+
+```json
+{"jsonrpc":"2.0","id":15,"method":"join_group","params":{"group_id":"123456789","confirm":true}}
+```
+
+The result distinguishes an immediate join from a request awaiting approval. Clients must obtain confirmation for the exact target group before setting `confirm: true`; the extension never chooses a search result automatically.
+
 ### `list_chats`
 
 Reads visible, de-duplicated Messenger conversation rows. `limit` defaults to 30 and is capped at 100.
