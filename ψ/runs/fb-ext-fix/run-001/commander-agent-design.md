@@ -146,7 +146,9 @@ build และโหลด extension ใน isolated Chrome profile พร้�
 
 ### 4. Test
 
-รัน `npm run check` ก่อน แล้วรัน smoke ที่ตรงกับ transport เช่น `npm run smoke:native` คำสั่งเขียนต้องยิงเข้า test conversation ที่กำหนดไว้เท่านั้น
+รัน `npm run check` ก่อน แล้วรัน smoke ที่ตรงกับ transport เช่น `npm run smoke:native` คำสั่งเขียนแบบ automated/live test ส่งได้เฉพาะ self-chat identity ของเจ้าของบัญชีที่ pin ไว้ใน config และตรวจสอบด้วยค่าระบุตัวตนแบบ exact match เท่านั้น ค่า identity ใน config ต้องมี integrity protection เช่น signature หรือ MAC ที่ผูกกับ test profile ห้ามเลือกเป้าหมายจาก display name อย่างเดียว
+
+ถ้า identity หาย, verify ไม่ได้ หรือ match ได้มากกว่าหนึ่ง conversation ให้ fail closed ก่อนเรียก `send_reply` ทุกครั้ง Payload ทดสอบต้องมี nonce ที่ไม่ซ้ำและบันทึกไว้ใน run audit หลังส่งต้องอ่าน self chat เดิมกลับมาแล้วพบ nonce เดียวกันจึงถือว่าผ่าน ห้ามใช้ contact, group chat หรือ conversation ของบุคคลอื่นเป็น live test target ไม่ว่ามี approval แบบทั่วไปหรือไม่
 
 ### 5. Verify
 
@@ -156,6 +158,7 @@ gate ต้อง fail closed:
 - `/health` แสดง `extensionConnected:true`
 - JSON-RPC response รักษา request ID และได้ result/error ที่คาด
 - ถ้าเป็น write action ต้องเห็นผลใน UI และตรวจว่าไม่เกิด duplicate
+- live write test ต้องยืนยัน exact self-chat identity ก่อนส่ง และพบ unique nonce ใน self chat เดิมหลังส่ง
 - ไม่มี extension error, orphan native host หรือ policy/test registration ค้าง
 
 ### 6. Accept หรือ rollback
@@ -173,6 +176,8 @@ gate ต้อง fail closed:
 | Development/deploy | เพิ่ม method หรือ reload extension | isolated profile เท่านั้น | review ก่อน merge/deploy | จำกัดรอบ deploy | diff, commit, test artifacts, rollback target |
 
 กฎร่วมทุกกลุ่ม: ห้ามส่งเมื่อ input ไม่ครบ, transport degraded, target conversation ไม่ชัด หรือ verification tool ใช้ไม่ได้ ปุ่มหยุดฉุกเฉินต้องยกเลิก schedule, ปิด write queue และ disconnect Commander ได้โดยไม่ต้องหยุด bridge
+
+กฎสำหรับการทดสอบเข้มกว่าการใช้งานปกติ: automated/live `send_reply` test ห้ามส่งหา contact โดยเด็ดขาด อนุญาตเฉพาะ self chat ที่ผูกกับ test profile ด้วย exact identity และ integrity-protected config เท่านั้น ถ้าพิสูจน์ identity หรืออ่าน nonce กลับจาก self chat เดิมไม่ได้ ผลต้องเป็น failure ไม่ใช่ warning
 
 ## Use cases และขอบเขตจริง
 
