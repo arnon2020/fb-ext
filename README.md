@@ -37,6 +37,19 @@ The installed host and bridge default to port 19850. Custom ports are intended f
 
 Connect a WebSocket client to `ws://127.0.0.1:19850/`. Every command must be a JSON-RPC 2.0 request with an `id`. Results describe the currently rendered DOM; pagination and hidden/off-screen history are not fetched.
 
+Methods that need Facebook or Messenger reuse a matching tab when possible. If none exists, the extension opens the appropriate site, waits for the tab to finish loading and for its content script to become ready, then performs the requested action.
+
+### `open_facebook` and `open_messenger`
+
+Open a new tab for the requested site and wait until its content script is ready.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"open_facebook"}
+{"jsonrpc":"2.0","id":2,"method":"open_messenger"}
+```
+
+The result contains `success: true` and the created tab's `id` and `url`.
+
 ### `read_feed`
 
 Reads visible Facebook feed posts. `limit` defaults to 20 and is capped at 100.
@@ -58,6 +71,24 @@ Reads visible, de-duplicated Messenger conversation rows. `limit` defaults to 30
 ```
 
 Result fields: `chats[]` with `id`, `name`, `preview`, and `href`; plus `count` and `url`.
+
+### `list_contacts`
+
+Returns the visible, de-duplicated Messenger contacts as an array containing only stable `id` and `name` fields.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"list_contacts"}
+```
+
+### `open_chat`
+
+Selects one visible Messenger conversation. Supply exactly one selector: `chat_id` or an exact `chat_name`. Duplicate visible names are rejected as ambiguous; use `chat_id` in that case.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"open_chat","params":{"chat_id":"123456789"}}
+```
+
+The result contains `success: true`, the selected chat's stable `id` and `name`, and the resulting URL.
 
 ### `read_chat`
 
@@ -85,10 +116,9 @@ Standard JSON-RPC errors are used where applicable:
 - `-32600`: invalid JSON-RPC request
 - `-32601`: unknown method
 - `-32000`: browser extension disconnected
-- `-32001`: no matching Facebook/Messenger tab
 - `-32002`: content script communication failure
 - `-32003`: browser request timed out
-- `-32011` / `-32012`: chat read/send page interaction failure
+- `-32011` / `-32012` / `-32013`: chat read/send/open interaction failure
 
 ## Security and privacy
 
@@ -107,8 +137,26 @@ Run static checks, bridge frame-parser and origin-policy tests, the full in-proc
 npm test
 npm run check
 npm run smoke:native
+npm run smoke:auto-open
 ```
 
-Automated checks cannot prove current Facebook DOM compatibility. Before relying on it, perform a browser smoke test: load the unpacked extension with no errors, refresh both sites, call all four methods, compare extracted content to the visible UI, and send a harmless message to a test conversation you control.
+`smoke:auto-open` runs real Chrome against deterministic local Facebook/Messenger-shaped fixtures. It verifies tab orchestration, content-script readiness, feed/chat extraction, contact listing, chat selection, and Native Messaging without using a Facebook account. It does not prove compatibility with the current live Facebook DOM.
+
+### Live account smoke safety
+
+The live smoke is strictly opt-in and requires all of these variables:
+
+```bash
+FB_SMOKE_PROFILE_DIR=/path/to/dedicated-test-profile \
+FB_SELF_CHAT_ID=exact-self-chat-id \
+FB_SELF_CHAT_MARKER='Message yourself' \
+npm run smoke:live
+```
+
+Use a dedicated disposable test profile only. Never provide or copy your regular Chrome profile.
+
+The live smoke sends one unique nonce message only after it has matched exactly one visible contact with both the configured self-chat ID and exact visible self marker, opened that exact chat, and re-confirmed its returned ID and name. It then reads the same self chat until the exact nonce appears. It never chooses the first contact, guesses a name, or sends to another contact, group, or third party. Missing configuration, an absent or ambiguous self identity, or any chat-identity mismatch causes refusal before sending; missing configuration causes refusal before Chrome launches.
+
+Automated fixture checks cannot prove current Facebook DOM compatibility. Before relying on live automation, use only a dedicated test profile and follow the self-chat-only live smoke gate above.
 
 The offline feed fixture covers author/text/timestamp/permalink extraction, hidden-post filtering, permalink deduplication and normalization, request limits, and dynamic insertion. It deliberately contains no Facebook account data. Because Facebook changes its rendered DOM frequently, a successful offline run is not evidence that the selectors match the current live site; repeat the browser smoke test after Facebook UI changes.
