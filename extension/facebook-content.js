@@ -48,14 +48,19 @@
     }
   }
 
-  function permalinkNode(article, view) {
-    return firstVisible(article, [
+  function permalinkNode(article, view, baseUrl) {
+    const candidates = Array.from(article.querySelectorAll([
       "a[href*='/posts/']",
       "a[href*='/permalink/']",
       "a[href*='story_fbid=']",
       "a[href*='/videos/']",
       "a[href*='/reel/']"
-    ], view);
+    ].join(","))).filter((node) => isVisible(node, view));
+    const current = normalizedFacebookUrl(baseUrl, baseUrl);
+    return candidates.find((node) => normalizedFacebookUrl(node.getAttribute?.("href") || node.href, baseUrl) === current)
+      || candidates.find((node) => /\/groups\/[^/]+\/(?:posts|permalink)\//i.test(node.getAttribute?.("href") || node.href))
+      || candidates[0]
+      || null;
   }
 
   function extractTimestamp(article, link, view) {
@@ -300,10 +305,10 @@
   }
 
   function renderedPostRoot(doc, view) {
-    const roots = topLevelArticles(doc);
+    const roots = topLevelArticles(doc).filter((article) => isVisible(article, view));
     const current = normalizedFacebookUrl(doc.location?.href, doc.location?.href);
     const linked = roots.find((article) => {
-      const link = permalinkNode(article, view);
+      const link = permalinkNode(article, view, doc.location?.href);
       return normalizedFacebookUrl(link?.getAttribute?.("href") || link?.href, doc.location?.href) === current;
     });
     if (linked) return linked;
@@ -323,7 +328,7 @@
       "strong a[role='link']"
     ], context.view);
     const author = clean(authorNode?.innerText || authorNode?.textContent);
-    const link = permalinkNode(article, context.view);
+    const link = permalinkNode(article, context.view, context.baseUrl);
     const timestamp = extractTimestamp(article, link, context.view);
     const text = extractBody(article, author, timestamp, context.view);
     if (!author && !text) return null;
@@ -370,6 +375,158 @@
     await new Promise((resolve) => environment.setTimeout(resolve, 100));
   }
 
+  function exactVisibleControl(root, labels, view) {
+    const wanted = labels.map((label) => label.toLowerCase());
+    return Array.from(root.querySelectorAll("button, [role='button']")).find((node) => {
+      const label = clean(node.innerText || node.textContent || node.getAttribute?.("aria-label")).toLowerCase();
+      return isVisible(node, view) && wanted.includes(label);
+    });
+  }
+
+  function visibleEditor(root, selectors, view) {
+    for (const selector of selectors) {
+      const editor = Array.from(root.querySelectorAll(selector)).find((node) => isVisible(node, view));
+      if (editor) return editor;
+    }
+    return null;
+  }
+
+  function editorText(editor) {
+    return clean("value" in editor ? editor.value : editor.innerText || editor.textContent);
+  }
+
+  function setEditorText(editor, text, environment) {
+    editor.focus?.();
+    if ("value" in editor) {
+      const tag = clean(editor.tagName).toUpperCase();
+      const prototype = tag === "TEXTAREA" ? environment.HTMLTextAreaElement?.prototype : environment.HTMLInputElement?.prototype;
+      const setter = prototype && Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      if (setter) setter.call(editor, text);
+      else editor.value = text;
+      editor.dispatchEvent?.(new environment.Event("input", { bubbles: true, composed: true }));
+    } else {
+      const inserted = typeof environment.document.execCommand === "function"
+        && environment.document.execCommand("selectAll", false, null)
+        && environment.document.execCommand("insertText", false, text);
+      if (!inserted) {
+        editor.textContent = text;
+        editor.dispatchEvent?.(new environment.Event("input", { bubbles: true, composed: true }));
+      }
+    }
+    if (editorText(editor) !== clean(text)) throw new Error("Facebook editor did not accept the requested text");
+  }
+
+  function confirmedText(params, action) {
+    if (params?.confirm !== true) throw new Error(`${action} requires explicit confirmation`);
+    const text = typeof params?.text === "string" ? params.text.trim() : "";
+    if (!text) throw new Error(`${action} requires non-empty text`);
+    if (params.text.length > 10000) throw new Error(`${action} text is too long`);
+    return text;
+  }
+
+  function assertCreateTarget(doc, params) {
+    const isFeed = params?.target === "feed";
+    const isGroup = params?.target === "group";
+    const hasGroup = typeof params?.group_id === "string" && /^[\w.-]+$/u.test(params.group_id.trim());
+    if ((!isFeed && !isGroup) || (isFeed && params?.group_id !== undefined) || (isGroup && !hasGroup)) {
+      throw new Error("create_post requires an exact valid feed or group target");
+    }
+    const current = new URL(doc.location.href);
+    if (!/(^|\.)facebook\.com$/i.test(current.hostname)) throw new Error("create_post target is not Facebook");
+    if (isFeed && current.pathname !== "/") throw new Error("create_post feed target is not the Facebook home feed");
+    if (isGroup && current.pathname.replace(/\/+$/, "") !== `/groups/${params.group_id.trim()}`) {
+      throw new Error("create_post rendered group does not match params.group_id");
+    }
+  }
+
+  function postText(params) {
+    const text = confirmedText(params, "create_post");
+    if (params?.link === undefined) return text;
+    let link;
+    try {
+      link = new URL(params.link.trim());
+      if (!["http:", "https:"].includes(link.protocol)) throw new Error("not HTTP(S)");
+      link.hash = "";
+    } catch (_error) {
+      throw new Error("create_post link must be a valid HTTP(S) URL");
+    }
+    return `${text}\n${link.href}`;
+  }
+
+  function assertCommentTarget(doc, params) {
+    const expected = normalizedFacebookUrl(params?.post_url, doc.location.href);
+    const current = normalizedFacebookUrl(doc.location.href, doc.location.href);
+    if (!expected || expected !== current || !/(?:\/posts\/|\/permalink\/|story_fbid=|\/videos\/|\/reel\/)/i.test(expected)) {
+      throw new Error("comment_post rendered post does not match params.post_url");
+    }
+  }
+
+  async function createRenderedPost(doc, environment, params) {
+    const text = postText(params);
+    assertCreateTarget(doc, params);
+    const opener = exactVisibleControl(doc, ["สร้างโพสต์", "create post", "create a post", "คุณกำลังคิดอะไรอยู่", "what's on your mind?"], environment);
+    if (!opener) throw new Error("Facebook create-post control not found");
+    opener.click();
+    await new Promise((resolve) => environment.setTimeout(resolve, 100));
+    const dialog = Array.from(doc.querySelectorAll("[role='dialog']")).find((node) => isVisible(node, environment));
+    if (!dialog) throw new Error("Facebook create-post dialog did not open");
+    const editor = visibleEditor(dialog, [
+      "[role='textbox'][contenteditable='true']",
+      "textarea[aria-label*='post']",
+      "textarea[aria-label*='โพสต์']"
+    ], environment);
+    if (!editor) throw new Error("Facebook create-post editor not found");
+    setEditorText(editor, text, environment);
+    const submit = exactVisibleControl(dialog, ["โพสต์", "post"], environment);
+    if (!submit) throw new Error("Facebook create-post submit control not found");
+    submit.click();
+    await new Promise((resolve) => environment.setTimeout(resolve, 250));
+    const dialogClosed = typeof doc.documentElement?.contains === "function"
+      ? !doc.documentElement.contains(dialog)
+      : !isVisible(dialog, environment);
+    const acknowledged = dialogClosed || !editorText(editor)
+      || collectPosts(doc, environment).some((post) => post.text === text);
+    if (!acknowledged) throw new Error("Facebook did not acknowledge the create-post action");
+    return {
+      submitted: true,
+      target: params.target === "feed" ? { type: "feed" } : { type: "group", id: params.group_id.trim() },
+      ...(params.link === undefined ? {} : { link: text.slice(text.lastIndexOf("\n") + 1) }),
+      verification: dialogClosed ? "dialog_closed" : !editorText(editor) ? "editor_cleared" : "post_rendered",
+      publication_verified: false
+    };
+  }
+
+  async function commentRenderedPost(doc, environment, params) {
+    const text = confirmedText(params, "comment_post");
+    assertCommentTarget(doc, params);
+    const root = renderedPostRoot(doc, environment);
+    if (!root) throw new Error("Facebook post surface not found");
+    const editor = visibleEditor(root, [
+      "[role='textbox'][contenteditable='true'][aria-label*='comment']",
+      "[role='textbox'][contenteditable='true'][aria-label*='comment' i]",
+      "[role='textbox'][contenteditable='true'][aria-label*='ความคิดเห็น']",
+      "textarea[aria-label*='comment']",
+      "textarea[aria-label*='comment' i]",
+      "textarea[aria-label*='ความคิดเห็น']"
+    ], environment);
+    if (!editor) throw new Error("Facebook comment editor not found on the requested post");
+    setEditorText(editor, text, environment);
+    const submit = exactVisibleControl(root, ["แสดงความคิดเห็น", "comment", "ส่งความคิดเห็น", "post comment"], environment);
+    if (!submit) throw new Error("Facebook comment submit control not found on the requested post");
+    submit.click();
+    await new Promise((resolve) => environment.setTimeout(resolve, 250));
+    const rendered = Array.from(root.querySelectorAll("[role='article'] div[dir='auto'], [data-ad-preview='message']"))
+      .some((node) => clean(node.innerText || node.textContent) === text);
+    const cleared = !editorText(editor);
+    if (!cleared && !rendered) throw new Error("Facebook did not acknowledge the comment action");
+    return {
+      submitted: true,
+      post_url: normalizedFacebookUrl(doc.location.href, doc.location.href),
+      verification: rendered ? "comment_rendered" : "editor_cleared",
+      publication_verified: false
+    };
+  }
+
   function extractPost(article, context = {}) {
     const view = context.view;
     if (!isVisible(article, view)) return null;
@@ -383,7 +540,7 @@
       "strong a[role='link']"
     ], view);
     const author = clean(authorNode?.innerText || authorNode?.textContent);
-    const linkNode = permalinkNode(article, view);
+    const linkNode = permalinkNode(article, view, context.baseUrl);
     const permalink = normalizedFacebookUrl(
       linkNode?.getAttribute?.("href") || linkNode?.href,
       context.baseUrl
@@ -433,6 +590,120 @@
     return Math.max(1, Math.min(Math.trunc(parsed), MAX_POSTS));
   }
 
+  function notificationType(text, url) {
+    let token = "";
+    try { token = new URL(url).searchParams.get("notif_t") || ""; } catch {}
+    const value = `${token} ${clean(text)}`.toLowerCase();
+    if (/mention|tagged|กล่าวถึง|แท็ก/.test(value)) return "mention";
+    if (/reaction|liked|reacted|ถูกใจ|แสดงความรู้สึก/.test(value)) return "reaction";
+    if (/comment|replied|ความคิดเห็น|ตอบกลับ/.test(value)) return "comment";
+    if (/friend_request|friend request|คำขอเป็นเพื่อน/.test(value)) return "friend_request";
+    if (/birthday|วันเกิด/.test(value)) return "birthday";
+    if (/group|กลุ่ม/.test(value)) return "group";
+    return "unknown";
+  }
+
+  function extractNotifications(doc, view) {
+    const root = firstVisible(doc, ["[role='main']", "[aria-label='Notifications']", "[aria-label='การแจ้งเตือน']"], view) || doc;
+    const notifications = [];
+    const seen = new Set();
+    for (const link of root.querySelectorAll("a[href]")) {
+      if (!isVisible(link, view)) continue;
+      const row = link.closest?.("[role='listitem'], [role='article'], [data-visualcompletion='ignore-dynamic']") || link;
+      const text = clean(row.innerText || row.textContent || link.getAttribute?.("aria-label"));
+      if (!text) continue;
+      const href = normalizedFacebookUrl(link.getAttribute?.("href") || link.href, doc.location?.href);
+      if (!href || seen.has(href)) continue;
+      const time = firstVisible(row, ["time", "abbr", "[data-tooltip-content]"], view);
+      const timestamp = clean(time?.getAttribute?.("datetime") || time?.getAttribute?.("data-tooltip-content") || time?.textContent);
+      seen.add(href);
+      notifications.push({ type: notificationType(text, href), text, timestamp, url: href });
+      if (notifications.length === MAX_POSTS) break;
+    }
+    return notifications;
+  }
+
+  function labeledUnreadCount(doc, labels) {
+    let largest = 0;
+    for (const node of doc.querySelectorAll("a[aria-label], [role='button'][aria-label]")) {
+      const label = clean(node.getAttribute?.("aria-label")).toLowerCase();
+      if (!labels.some((token) => label.includes(token))) continue;
+      const match = label.match(/(\d[\d,.]*)\s*(?:unread|new|ยังไม่ได้อ่าน|ใหม่)/i) ||
+        label.match(/(?:unread|new|ยังไม่ได้อ่าน|ใหม่)\s*(\d[\d,.]*)/i);
+      if (match) largest = Math.max(largest, Number(match[1].replaceAll(",", "")) || 0);
+    }
+    return largest;
+  }
+
+  function getUnreadCounts(doc) {
+    return {
+      notifications: labeledUnreadCount(doc, ["notification", "การแจ้งเตือน"]),
+      messages: labeledUnreadCount(doc, ["messenger", "message", "ข้อความ"]),
+      url: doc.location.href
+    };
+  }
+
+  function profileValues(main, field, headingPattern, view) {
+    const values = Array.from(main.querySelectorAll(`[data-profile-field='${field}'], [data-profile-section='${field}'] li`))
+      .filter((node) => isVisible(node, view))
+      .map((node) => clean(node.innerText || node.textContent)).filter(Boolean);
+    if (values.length) return [...new Set(values)].slice(0, 30);
+    const heading = Array.from(main.querySelectorAll("h2, h3, [role='heading']"))
+      .find((node) => headingPattern.test(clean(node.innerText || node.textContent)));
+    const section = heading?.closest?.("[data-pagelet], [role='region'], section");
+    if (!section) return [];
+    const headingText = clean(heading.innerText || heading.textContent);
+    return [...new Set(Array.from(section.querySelectorAll("li, [dir='auto']"))
+      .filter((node) => isVisible(node, view))
+      .map((node) => clean(node.innerText || node.textContent))
+      .filter((text) => text && text !== headingText && !/^(?:edit|แก้ไข|see all|ดูทั้งหมด)/i.test(text)))].slice(0, 30);
+  }
+
+  function readProfile(doc, view) {
+    const main = firstVisible(doc, ["[role='main']"], view) || doc;
+    const timeline = Array.from(main.querySelectorAll("[aria-label]"))
+      .find((node) => /^(?:timeline of|ไทม์ไลน์ของ)\s+/i.test(clean(node.getAttribute?.("aria-label"))));
+    const timelineName = clean(timeline?.getAttribute?.("aria-label")).replace(/^(?:timeline of|ไทม์ไลน์ของ)\s+/i, "");
+    const heading = firstVisible(main, ["h1", "[role='heading'][aria-level='1']"], view);
+    const name = timelineName || clean(heading?.innerText || heading?.textContent);
+    const bioNode = firstVisible(main, ["[data-testid='profile_intro_card_bio']", "[data-ad-rendering-role='profile_bio']"], view);
+    return {
+      name,
+      bio: clean(bioNode?.innerText || bioNode?.textContent),
+      work: profileValues(main, "work", /^(?:work|การทำงาน|ประสบการณ์ทำงาน)$/i, view),
+      education: profileValues(main, "education", /^(?:education|การศึกษา)$/i, view)
+    };
+  }
+
+  async function reactRenderedPost(doc, params, environment) {
+    if (params?.confirm !== true) throw new Error("react_post requires explicit confirmation");
+    const type = clean(params?.type).toLowerCase();
+    const labels = {
+      like: ["like", "ถูกใจ"], love: ["love", "รักเลย"],
+      haha: ["haha", "ฮ่าๆ"], wow: ["wow", "ว้าว"], sad: ["sad", "เศร้า"], angry: ["angry", "โกรธ"]
+    };
+    if (!labels[type]) throw new Error("react_post requires a supported type");
+    const root = renderedPostRoot(doc, environment);
+    if (!root) throw new Error("Facebook post was not rendered");
+    const controls = () => Array.from(root.querySelectorAll("button, [role='button']")).filter((node) => isVisible(node, environment));
+    const labelOf = (node) => clean(node.getAttribute?.("aria-label") || node.innerText || node.textContent).toLowerCase();
+    let target = controls().find((node) => labels[type].includes(labelOf(node)));
+    if (!target && type !== "like") {
+      const opener = controls().find((node) => labels.like.includes(labelOf(node)));
+      if (!opener) throw new Error("Facebook reaction control not found");
+      opener.dispatchEvent?.(new (environment.MouseEvent || MouseEvent)("mouseover", { bubbles: true }));
+      await new Promise((resolve) => environment.setTimeout(resolve, 500));
+      target = Array.from(doc.querySelectorAll("button, [role='button']"))
+        .find((node) => isVisible(node, environment) && labels[type].includes(labelOf(node)));
+    }
+    if (!target) throw new Error(`Facebook ${type} reaction control not found`);
+    target.click();
+    await new Promise((resolve) => environment.setTimeout(resolve, 300));
+    const acknowledged = target.getAttribute?.("aria-pressed") === "true" || target.isConnected === false;
+    if (!acknowledged) throw new Error("Facebook did not acknowledge the reaction action");
+    return { reacted: true, type };
+  }
+
   function createFeedReader(environment) {
     const { document: doc, chrome, MutationObserver: Observer } = environment;
     let cache = [];
@@ -475,6 +746,41 @@
         );
         return true;
       }
+      if (message?.action === "create_post") {
+        createRenderedPost(doc, environment, message.params).then(
+          (result) => sendResponse({ result }),
+          (error) => sendResponse({ error: { code: -32024, message: error.message || String(error) } })
+        );
+        return true;
+      }
+      if (message?.action === "comment_post") {
+        commentRenderedPost(doc, environment, message.params).then(
+          (result) => sendResponse({ result }),
+          (error) => sendResponse({ error: { code: -32025, message: error.message || String(error) } })
+        );
+        return true;
+      }
+      if (message?.action === "react_post") {
+        reactRenderedPost(doc, message.params, environment).then(
+          (result) => sendResponse({ result }),
+          (error) => sendResponse({ error: { code: -32023, message: error.message || String(error) } })
+        );
+        return true;
+      }
+      if (message?.action === "read_notifications") {
+        const limit = requestedLimit(message.params?.limit);
+        const notifications = extractNotifications(doc, environment).slice(0, limit);
+        sendResponse({ result: { notifications, count: notifications.length, url: doc.location.href } });
+        return false;
+      }
+      if (message?.action === "get_unread_counts") {
+        sendResponse({ result: getUnreadCounts(doc) });
+        return false;
+      }
+      if (message?.action === "read_profile") {
+        sendResponse({ result: readProfile(doc, environment) });
+        return false;
+      }
       if (["read_group_feed", "search_in_group"].includes(message?.action)) {
         const limit = requestedLimit(message.params?.limit);
         const posts = collectGroupPosts(doc, environment).slice(0, limit);
@@ -511,16 +817,23 @@
     clean,
     collectGroupPosts,
     collectPosts,
+    commentRenderedPost,
     compactCount,
     createFeedReader,
+    createRenderedPost,
     extractGroups,
+    extractNotifications,
+    notificationType,
     expandRenderedPost,
     extractPost,
     normalizedFacebookUrl,
     readRenderedPost,
+    readProfile,
+    getUnreadCounts,
     requestedLimit,
     searchGroupResults,
-    joinRenderedGroup
+    joinRenderedGroup,
+    reactRenderedPost
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined" && typeof chrome !== "undefined" && typeof MutationObserver !== "undefined") {

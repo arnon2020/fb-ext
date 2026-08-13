@@ -71,6 +71,19 @@ Extraction prefers semantic roles/ARIA and Facebook's descriptive rendering attr
 
 Result fields: `posts[]` with `id`, `author`, `text`, `timestamp`, and `permalink`; plus `count` and `url`.
 
+### Notifications, unread counts, profiles, and reactions
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"read_notifications","params":{"limit":20}}
+{"jsonrpc":"2.0","id":6,"method":"get_unread_counts"}
+{"jsonrpc":"2.0","id":7,"method":"read_profile","params":{"profile_url":"https://www.facebook.com/example.user"}}
+{"jsonrpc":"2.0","id":8,"method":"react_post","params":{"post_url":"https://www.facebook.com/example.user/posts/123","type":"like","confirm":true}}
+```
+
+`read_notifications` returns visible notification rows with required `type`, `text`, `timestamp`, and normalized Facebook `url` fields. Known types are classified deterministically from rendered text and stable notification URL tokens; unmatched rows use `type: "unknown"`. `get_unread_counts` reads rendered navigation badge labels for notifications and messages; an absent rendered badge is reported as `0`, not inferred from a private API. `read_profile` reads the signed-in user's `/me/` profile by default or one validated HTTPS Facebook profile URL supplied by the caller, returning `name`, `bio`, `work[]`, and `education[]`.
+
+`react_post.params.type` supports `like`, `love`, `haha`, `wow`, `sad`, and `angry`. It is consequential and fails closed unless `confirm` is exactly `true` for the exact validated `post_url` and type. The extension never chooses a feed post automatically. Success returns `{"reacted":true,"type":"..."}`.
+
 ### Facebook Groups
 
 The Groups API uses the same Facebook content script and only reads rendered DOM. Navigation methods validate identifiers and URLs before changing the existing Facebook tab.
@@ -96,6 +109,30 @@ Group feed and search posts contain `author`, `text`, `timestamp`, `permalink`, 
 ```
 
 The result distinguishes an immediate join from a request awaiting approval. Clients must obtain confirmation for the exact target group before setting `confirm: true`; the extension never chooses a search result automatically.
+
+### `create_post`
+
+Creates a post on one explicit target. `target` must be exactly `"feed"` or `"group"`; the group target additionally requires `group_id`. The call is consequential and fails closed unless `text` is non-empty and `confirm` is exactly `true`. An optional `link` must be a valid HTTP(S) URL.
+
+```json
+{"jsonrpc":"2.0","id":16,"method":"create_post","params":{"target":"feed","text":"Hello from my feed","link":"https://example.com/resource","confirm":true}}
+```
+
+```json
+{"jsonrpc":"2.0","id":17,"method":"create_post","params":{"target":"group","group_id":"123456789","text":"Hello group","confirm":true}}
+```
+
+The extension selects only the exact rendered create-post and Post controls. Success means Facebook acknowledged the local UI action by closing/clearing the editor or rendering the text; `publication_verified` remains `false` and does not claim server publication or audience visibility.
+
+### `comment_post`
+
+Adds a text comment to one exact validated Facebook `post_url`. It requires non-empty `text` and explicit `confirm: true`.
+
+```json
+{"jsonrpc":"2.0","id":18,"method":"comment_post","params":{"post_url":"https://www.facebook.com/example/posts/123456789/","text":"Thanks for sharing","confirm":true}}
+```
+
+The editor and exact Comment control must both be visible inside the requested post surface. The extension never falls back to a page-wide editor or keyboard submission. Success reports local UI acknowledgement only and keeps `publication_verified: false`.
 
 ### `list_chats`
 

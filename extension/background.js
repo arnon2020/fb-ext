@@ -27,6 +27,29 @@ const METHODS = {
     openUrl: "https://www.facebook.com/",
     action: "read_feed"
   },
+  read_notifications: {
+    urls: ["*://*.facebook.com/*"],
+    openUrl: "https://www.facebook.com/notifications/",
+    action: "read_notifications",
+    navigate: true
+  },
+  get_unread_counts: {
+    urls: ["*://*.facebook.com/*"],
+    openUrl: "https://www.facebook.com/",
+    action: "get_unread_counts"
+  },
+  read_profile: {
+    urls: ["*://*.facebook.com/*"],
+    action: "read_profile",
+    buildUrl: (params) => params.profile_url ? normalizedProfileUrl(params.profile_url) : "https://www.facebook.com/me/",
+    navigate: true
+  },
+  react_post: {
+    urls: ["*://*.facebook.com/*"],
+    action: "react_post",
+    buildUrl: (params) => normalizedPostUrl(params.post_url, "react_post"),
+    navigate: true
+  },
   list_groups: {
     urls: ["*://*.facebook.com/*"],
     openUrl: "https://www.facebook.com/groups/",
@@ -63,6 +86,20 @@ const METHODS = {
     buildUrl: (params) => params.group_id
       ? `https://www.facebook.com/groups/${encodeURIComponent(params.group_id.trim())}/`
       : normalizedGroupUrl(params.group_url),
+    navigate: true
+  },
+  create_post: {
+    urls: ["*://*.facebook.com/*"],
+    action: "create_post",
+    buildUrl: (params) => params.target === "feed"
+      ? "https://www.facebook.com/"
+      : `https://www.facebook.com/groups/${encodeURIComponent(params.group_id.trim())}/`,
+    navigate: true
+  },
+  comment_post: {
+    urls: ["*://*.facebook.com/*"],
+    action: "comment_post",
+    buildUrl: (params) => normalizedPostUrl(params.post_url, "comment_post"),
     navigate: true
   },
   list_chats: {
@@ -198,7 +235,69 @@ function validateParams(method, params) {
     if (hasUrl) normalizedGroupUrl(params.group_url);
     if (params?.confirm !== true) throw rpcError(-32602, "join_group requires explicit params.confirm=true");
   }
+  if (method === "create_post") {
+    const isFeed = params?.target === "feed";
+    const isGroup = params?.target === "group";
+    const hasGroup = typeof params?.group_id === "string" && params.group_id.trim() !== "";
+    if (!isFeed && !isGroup) throw rpcError(-32602, "create_post requires params.target to be 'feed' or 'group'");
+    if (isFeed && hasGroup) throw rpcError(-32602, "create_post target='feed' must not include params.group_id");
+    if (isGroup && (!hasGroup || !/^[\w.-]+$/u.test(params.group_id.trim()))) {
+      throw rpcError(-32602, "create_post target='group' requires a valid params.group_id");
+    }
+    if (params?.link !== undefined) normalizedHttpUrl(params.link, method);
+    validateConfirmedText(method, params);
+  }
+  if (method === "comment_post") {
+    normalizedPostUrl(params?.post_url, method);
+    validateConfirmedText(method, params);
+  }
   if (method === "read_post") normalizedPostUrl(params?.post_url);
+  if (method === "read_profile" && params?.profile_url !== undefined) normalizedProfileUrl(params.profile_url);
+  if (method === "react_post") {
+    normalizedPostUrl(params?.post_url, "react_post");
+    const allowed = ["like", "love", "haha", "wow", "sad", "angry"];
+    if (typeof params?.type !== "string" || !allowed.includes(params.type.trim().toLowerCase())) {
+      throw rpcError(-32602, `react_post requires params.type to be one of: ${allowed.join(", ")}`);
+    }
+    if (params?.confirm !== true) throw rpcError(-32602, "react_post requires explicit params.confirm=true");
+  }
+}
+
+function validateConfirmedText(method, params) {
+  if (typeof params?.text !== "string" || !params.text.trim()) {
+    throw rpcError(-32602, `${method} requires non-empty params.text`);
+  }
+  if (params.text.length > 10000) throw rpcError(-32602, `${method} params.text is too long`);
+  if (params?.confirm !== true) throw rpcError(-32602, `${method} requires explicit params.confirm=true`);
+}
+
+function normalizedHttpUrl(value, method) {
+  if (typeof value !== "string" || !value.trim()) throw rpcError(-32602, `${method} requires params.link to be a non-empty HTTP(S) URL when supplied`);
+  try {
+    const url = new URL(value.trim());
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error("not HTTP(S)");
+    url.hash = "";
+    return url.href;
+  } catch (_error) {
+    throw rpcError(-32602, `${method} requires params.link to be a valid HTTP(S) URL when supplied`);
+  }
+}
+
+function normalizedProfileUrl(value) {
+  if (typeof value !== "string" || !value.trim()) throw rpcError(-32602, "read_profile requires a non-empty params.profile_url when supplied");
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(url.hostname)) throw new Error("not Facebook HTTPS");
+    const usernamePath = /^\/(?:me|[\w.-]+)\/?$/u.test(url.pathname);
+    const numericProfile = /^\/profile\.php$/i.test(url.pathname) && /^\d+$/.test(url.searchParams.get("id") || "");
+    if ((!usernamePath && !numericProfile) || /^(?:groups|events|marketplace|watch|reel|notifications|search)$/i.test(url.pathname.split("/")[1])) {
+      throw new Error("not a profile URL");
+    }
+    url.hash = "";
+    return url.href;
+  } catch (_error) {
+    throw rpcError(-32602, "read_profile requires a valid Facebook profile URL");
+  }
 }
 
 function normalizedGroupUrl(value) {
@@ -213,8 +312,8 @@ function normalizedGroupUrl(value) {
   }
 }
 
-function normalizedPostUrl(value) {
-  if (typeof value !== "string" || !value.trim()) throw rpcError(-32602, "read_post requires params.post_url");
+function normalizedPostUrl(value, method = "read_post") {
+  if (typeof value !== "string" || !value.trim()) throw rpcError(-32602, `${method} requires params.post_url`);
   try {
     const url = new URL(value.trim());
     if (url.protocol !== "https:" || !/(^|\.)facebook\.com$/i.test(url.hostname)) throw new Error("not Facebook HTTPS");
@@ -224,7 +323,7 @@ function normalizedPostUrl(value) {
     url.hash = "";
     return url.href;
   } catch (_error) {
-    throw rpcError(-32602, "read_post requires a valid Facebook post URL");
+    throw rpcError(-32602, `${method} requires a valid Facebook post URL`);
   }
 }
 

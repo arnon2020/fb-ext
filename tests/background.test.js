@@ -207,7 +207,14 @@ for (const [method, params, expectedUrl] of [
   ["read_post", { post_url: "https://www.facebook.com/groups/12345/posts/67890/", comment_limit: 4 }, "https://www.facebook.com/groups/12345/posts/67890/"],
   ["search_in_group", { group_id: "my.group", query: "hello world", limit: 3 }, "https://www.facebook.com/groups/my.group/search/?q=hello%20world"],
   ["search_groups", { query: "robot clubs", limit: 5 }, "https://www.facebook.com/search/groups/?q=robot%20clubs"],
-  ["join_group", { group_id: "12345", confirm: true }, "https://www.facebook.com/groups/12345/"]
+  ["join_group", { group_id: "12345", confirm: true }, "https://www.facebook.com/groups/12345/"],
+  ["read_notifications", { limit: 10 }, "https://www.facebook.com/notifications/"],
+  ["read_profile", undefined, "https://www.facebook.com/me/"],
+  ["read_profile", { profile_url: "https://www.facebook.com/example.user" }, "https://www.facebook.com/example.user"],
+  ["react_post", { post_url: "https://www.facebook.com/example/posts/123", type: "love", confirm: true }, "https://www.facebook.com/example/posts/123"],
+  ["create_post", { target: "group", group_id: "12345", text: "Fixture post", confirm: true }, "https://www.facebook.com/groups/12345/"],
+  ["create_post", { target: "feed", text: "Fixture post", link: "https://example.com/resource", confirm: true }, "https://www.facebook.com/"],
+  ["comment_post", { post_url: "https://www.facebook.com/groups/12345/posts/67890/", text: "Fixture comment", confirm: true }, "https://www.facebook.com/groups/12345/posts/67890/"]
 ]) {
   test(`${method} navigates an existing Facebook tab and forwards params`, async () => {
     const background = await loadBackground({ bridgeConsentGranted: true, tabs: [{ id: 9, url: "https://www.facebook.com/" }] });
@@ -230,6 +237,23 @@ for (const [method, params] of [
   ["join_group", { group_id: "bad/id", confirm: true }],
   ["join_group", { group_id: "123", group_url: "https://www.facebook.com/groups/123/", confirm: true }],
   ["join_group", { group_url: "https://evil.example/groups/123/", confirm: true }]
+  , ["react_post", { post_url: "https://www.facebook.com/example/posts/1", type: "like" }]
+  , ["react_post", { post_url: "https://www.facebook.com/example/posts/1", type: "poke", confirm: true }]
+  , ["react_post", { post_url: "https://evil.example/posts/1", type: "like", confirm: true }]
+  , ["read_profile", { profile_url: "https://evil.example/person" }]
+  , ["read_profile", { profile_url: "https://www.facebook.com/groups/123/" }]
+  , ["read_profile", { profile_url: "https://www.facebook.com/search/people/" }]
+  , ["create_post", { target: "feed", text: "no confirmation" }]
+  , ["create_post", { text: "missing target", confirm: true }]
+  , ["create_post", { target: "feed", group_id: "123", text: "ambiguous", confirm: true }]
+  , ["create_post", { target: "group", group_id: "bad/id", text: "unsafe", confirm: true }]
+  , ["create_post", { target: "group", text: "missing group", confirm: true }]
+  , ["create_post", { target: "feed", text: "   ", confirm: true }]
+  , ["create_post", { target: "feed", text: "unsafe link", link: "javascript:alert(1)", confirm: true }]
+  , ["create_post", { target: "feed", text: "empty link", link: "", confirm: true }]
+  , ["comment_post", { post_url: "https://evil.example/posts/1", text: "unsafe", confirm: true }]
+  , ["comment_post", { post_url: "https://www.facebook.com/posts/1", text: "no confirmation" }]
+  , ["comment_post", { post_url: "https://www.facebook.com/posts/1", text: "", confirm: true }]
 ]) {
   test(`${method} rejects unsafe or missing navigation params`, async () => {
     const background = await loadBackground({ bridgeConsentGranted: true });
@@ -238,6 +262,13 @@ for (const [method, params] of [
     assert.equal(background.createdTabs.length, 0);
   });
 }
+
+test("get_unread_counts reuses an existing Facebook tab without navigation", async () => {
+  const background = await loadBackground({ bridgeConsentGranted: true, tabs: [{ id: 12, url: "https://www.facebook.com/" }] });
+  const response = await rpc(background, "get_unread_counts");
+  assert.equal(response.result.action, "get_unread_counts");
+  assert.equal((await background.chrome.tabs.get(12)).url, "https://www.facebook.com/");
+});
 
 test("tab removal while loading fails promptly and cleans listeners", async () => {
   const background = await loadBackground({ bridgeConsentGranted: true, createdStatus: "loading" });

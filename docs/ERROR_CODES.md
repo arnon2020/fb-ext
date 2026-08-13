@@ -22,7 +22,7 @@ Errors use the JSON-RPC 2.0 error shape:
 | `-32700` | Parse error | The AI WebSocket client sent malformed JSON. |
 | `-32600` | Invalid Request | The JSON-RPC envelope is missing `jsonrpc: "2.0"`, an `id`, or a string `method`. |
 | `-32601` | Method not found | The requested method is not present in the service worker routing table. |
-| `-32602` | Invalid params | Params are not an object, a required field is missing, a selector/URL is unsafe, or explicit join confirmation is absent. |
+| `-32602` | Invalid params | Params are not an object, a required field is missing, a selector/URL is unsafe, text is empty, or explicit consequential-action confirmation is absent. |
 | `-32603` | Internal error | An unexpected service-worker exception was not already represented by another JSON-RPC code. |
 | `-32000` | Browser extension disconnected | No extension is connected when routing starts, or it disconnects while requests are pending. |
 | `-32002` | Page communication failure | The target tab cannot load, the content script never becomes ready, `tabs.sendMessage` fails, or the content action times out. The optional `error.data.detail` contains the browser-side detail. |
@@ -33,6 +33,9 @@ Errors use the JSON-RPC 2.0 error shape:
 | `-32013` | Chat open failure | The requested chat was absent, ambiguous, or did not finish opening. |
 | `-32021` | Group join failure | The confirmed Join control action threw inside the Facebook content script. A normal “control not found” result is returned as data, not this error. |
 | `-32022` | Post expansion/read failure | Expanding “See more” or preparing the rendered post failed inside the Facebook content script. |
+| `-32023` | Post reaction failure | The exact confirmed reaction control was unavailable or Facebook did not acknowledge it. |
+| `-32024` | Post creation failure | The exact confirmed creation target, dialog, editor, or submit control was unavailable, or Facebook did not acknowledge it. |
+| `-32025` | Post comment failure | The rendered post did not match the requested URL, its exact comment controls were unavailable, or Facebook did not acknowledge it. |
 
 HTTP/WebSocket policy failures are not JSON-RPC errors: a disallowed WebSocket path/origin receives HTTP `403`, a normal non-WebSocket request other than `/health` receives `426`, and an oversized/invalid frame is closed.
 
