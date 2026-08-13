@@ -102,7 +102,7 @@ Result fields: `posts[]` with `id`, `author`, `text`, `timestamp`, and `permalin
 {"jsonrpc":"2.0","id":8,"method":"react_post","params":{"post_url":"https://www.facebook.com/example.user/posts/123","type":"like","confirm":true}}
 ```
 
-`read_notifications` returns visible notification rows with required `type`, `text`, `timestamp`, and normalized Facebook `url` fields. Known types are classified deterministically from rendered text and stable notification URL tokens; unmatched rows use `type: "unknown"`. `get_unread_counts` reads rendered navigation badge labels for notifications and messages; an absent rendered badge is reported as `0`, not inferred from a private API. `read_profile` reads the signed-in user's `/me/` profile by default or one validated HTTPS Facebook profile URL supplied by the caller, returning `name`, `bio`, `work[]`, and `education[]`.
+`read_notifications` returns visible notification rows with required `type`, `text`, `timestamp`, and normalized Facebook `url` fields. Known types are classified deterministically from rendered text and stable notification URL tokens; unmatched rows use `type: "unknown"`. `get_unread_counts` combines Facebook's rendered notification badge with Messenger's rendered chat unread label (for example, `Chats · 3 unread` or `แชท · 3 ยังไม่ได้อ่าน`). An absent rendered badge is reported as `0`, not inferred from a private API. `read_profile` reads the signed-in user's `/me/` profile by default or one validated HTTPS Facebook profile URL supplied by the caller, returning `name`, `bio`, `work[]`, and `education[]`.
 
 `react_post.params.type` supports `like`, `love`, `haha`, `wow`, `sad`, and `angry`. It is consequential and fails closed unless `confirm` is exactly `true` for the exact validated `post_url` and type. The extension never chooses a feed post automatically. Success returns `{"reacted":true,"type":"..."}`.
 
@@ -164,7 +164,7 @@ Reads visible, de-duplicated Messenger conversation rows. `limit` defaults to 30
 {"jsonrpc":"2.0","id":2,"method":"list_chats","params":{"limit":30}}
 ```
 
-Result fields: `chats[]` with `id`, `name`, `preview`, and `href`; plus `count` and `url`.
+Result fields: `chats[]` with `id`, `name`, `preview`, `href`, and boolean `unread`; plus `count` and `url`.
 
 ### `list_contacts`
 

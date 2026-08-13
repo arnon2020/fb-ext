@@ -90,7 +90,7 @@ Errors: `-32602`, `-32000`, `-32002`, `-32003`.
 
 ### `read_notifications`, `get_unread_counts`, and `read_profile` — read-only
 
-`read_notifications` navigates to Facebook Notifications and returns visible rows only. Optional `limit` defaults to `20` and is clamped to `1..100`. `get_unread_counts` reads rendered navigation badge labels without navigation. `read_profile` navigates to `/me/` by default; optional `profile_url` must be an HTTPS Facebook profile URL.
+`read_notifications` navigates to Facebook Notifications and returns visible rows only. Optional `limit` defaults to `20` and is clamped to `1..100`. `get_unread_counts` combines the rendered Facebook notification badge with Messenger's localized rendered chat unread count; it may open the corresponding local tab when absent. `read_profile` navigates to `/me/` by default; optional `profile_url` must be an HTTPS Facebook profile URL.
 
 ```json
 {"jsonrpc":"2.0","id":11,"method":"read_notifications","params":{"limit":20}}
@@ -135,7 +135,7 @@ Params: optional `limit` (default `30`, clamped to `1..100`).
 ```
 
 ```json
-{"jsonrpc":"2.0","id":20,"result":{"chats":[{"id":"1001","name":"Saved chat","preview":"Latest visible preview","href":"https://www.messenger.com/t/1001/"}],"count":1,"url":"https://www.messenger.com/"}}
+{"jsonrpc":"2.0","id":20,"result":{"chats":[{"id":"1001","name":"Saved chat","preview":"Latest visible preview","href":"https://www.messenger.com/t/1001/","unread":true}],"count":1,"url":"https://www.messenger.com/"}}
 ```
 
 Errors: `-32602`, `-32000`, `-32002`, `-32003`.
