@@ -24,7 +24,7 @@ function node({ attrs = {}, text = "", selectors = {}, matches = [], closest = n
     querySelector(selector) { return (selectors[selector] || [])[0] || null; },
     querySelectorAll(selector) { return selectors[selector] || []; },
     matches(selector) { return matches.includes(selector); },
-    closest() { return closest; },
+    closest(selector) { return typeof closest === "function" ? closest(selector) : closest; },
     getClientRects() { return [{}]; },
     click() { this.clicked = true; }
   };
@@ -56,6 +56,50 @@ function messagesFixture() {
   return node({ selectors: { "[role='main']": [main] } });
 }
 
+function currentMessengerFixture() {
+  const selfRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [
+    node({ text: "Phetcharat Arnon" }), node({ text: "Latest message" }), node({ text: "·" }), node({ text: "1 week" })
+  ] } });
+  const otherRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [
+    node({ text: "Alice" }), node({ text: "See you tomorrow" }), node({ text: "·" }), node({ text: "2 days" })
+  ] } });
+  const self = node({
+    attrs: { href: "https://www.messenger.com/e2ee/t/9490517984378986/" },
+    closest: (selector) => selector.includes("MWThreadListThreadListRow") ? selfRow : null
+  });
+  const other = node({
+    attrs: { href: "https://www.messenger.com/t/1001/", "aria-label": "แชทกลุ่ม: Alice" },
+    closest: (selector) => selector.includes("MWThreadListThreadListRow") ? otherRow : null
+  });
+  const threadList = node({ selectors: { "a[href*='/t/']": [self, other] } });
+  const generic = node({ attrs: { href: "https://www.messenger.com/t/8053742007969056/", "aria-label": "แชท · 3 ยังไม่ได้อ่าน" } });
+  const navigation = node({ selectors: { "a[href*='/t/']": [generic] } });
+  return node({ selectors: {
+    "[data-pagelet='MWThreadListContent']": [threadList],
+    "[role='navigation']": [navigation],
+    "a[href*='/t/']": [generic, self, other]
+  } });
+}
+
+function currentMessagesFixture() {
+  const body = node({ text: "Hello from the current DOM" });
+  const scope = node({ attrs: { "data-scope": "messages_table", "aria-label": "เมื่อ 11 มีนาคม 2023 20:42, คุณ: Hello from the current DOM" } });
+  const message = node({ attrs: { "data-message-id": "mid.current-dom" } });
+  const article = node({
+    attrs: { role: "article" },
+    selectors: {
+      "div[dir='auto']": [body],
+      "[data-scope='messages_table'][aria-label]": [scope],
+      "[data-scope='messages_table']": [scope],
+      "[data-message-id]": [message]
+    }
+  });
+  const log = node({ selectors: { "[role='article']": [article] } });
+  const spacer = node();
+  const main = node({ selectors: { "[role='log']": [log], "[data-scope='messages_table']": [spacer] } });
+  return node({ selectors: { "[role='main']": [main] } });
+}
+
 function composerFixture() {
   const doc = node();
   doc.defaultView = {
@@ -70,6 +114,41 @@ function composerFixture() {
   doc.querySelector = (selector) => selector.includes("textarea") ? composer : null;
   doc.querySelectorAll = (selector) => selector === "[role='button'], button" ? [send] : [];
   return { doc, composer, send };
+}
+
+function lexicalComposerFixture({ commitDelay = 0, skipCommit = false } = {}) {
+  const doc = node();
+  doc.defaultView = { Event: FixtureEvent, InputEvent: FixtureInputEvent, KeyboardEvent: FixtureKeyboardEvent };
+  const composer = node({ attrs: { role: "textbox", contenteditable: "true", "data-lexical-editor": "true" } });
+  composer.tagName = "DIV";
+  composer.ownerDocument = doc;
+  composer.events = [];
+  composer.focus = () => { composer.focused = true; };
+  composer.dispatchEvent = (event) => { composer.events.push(event.type); return true; };
+  const range = {
+    selectNodeContents(target) { range.selected = target; }
+  };
+  const selection = {
+    removeAllRanges() { selection.removed = true; },
+    addRange(value) { selection.added = value; }
+  };
+  doc.createRange = () => range;
+  doc.getSelection = () => selection;
+  doc.execCommands = [];
+  doc.execCommand = (command, _showUi, value) => {
+    doc.execCommands.push([command, value]);
+    if (command === "insertText" && !skipCommit) {
+      const commit = () => { composer.textContent = value; };
+      if (commitDelay) setTimeout(commit, commitDelay);
+      else commit();
+    }
+    return true;
+  };
+  const send = node({ attrs: { "aria-label": "Send" } });
+  send.click = () => { send.clicked = true; composer.textContent = ""; };
+  doc.querySelector = (selector) => selector.includes("[role='textbox']") ? composer : null;
+  doc.querySelectorAll = (selector) => selector === "[role='button'], button" ? [send] : [];
+  return { doc, composer, range, selection, send };
 }
 
 function selectionFixture() {
@@ -95,4 +174,12 @@ function selectionFixture() {
   return { doc, location };
 }
 
-module.exports = { conversationFixture, messagesFixture, composerFixture, selectionFixture };
+module.exports = {
+  conversationFixture,
+  currentMessengerFixture,
+  messagesFixture,
+  currentMessagesFixture,
+  composerFixture,
+  lexicalComposerFixture,
+  selectionFixture
+};

@@ -2,6 +2,7 @@
   "use strict";
 
   const CHAT_WAIT_MS = 6000;
+  const COMPOSER_WAIT_MS = 2000;
   const SEND_WAIT_MS = 2500;
   let chatCache = [];
   let refreshTimer;
@@ -29,10 +30,12 @@
 
   function extractChats(doc = document) {
     const listRoot = first(doc, [
+      "[data-pagelet='MWThreadListContent']",
+      "[data-pagelet='MWInboxHomeRootInbox']",
       "[data-pagelet='MWChatList']",
       "[aria-label='Chats']",
-      "[role='navigation']",
-      "[role='grid']"
+      "[role='grid']",
+      "[role='navigation']"
     ]) || doc;
     let links = Array.from(listRoot.querySelectorAll("a[href*='/t/']"));
     if (!links.length && listRoot !== doc) {
@@ -40,12 +43,13 @@
     }
     const seen = new Set();
     const chats = links.map((link) => {
-      const row = link.closest?.("[role='row'], [role='listitem']") || link;
+      const row = link.closest?.("[data-pagelet='MWThreadListThreadListRow'], [role='row'], [role='listitem']") || link;
       const label = clean(link.getAttribute?.("aria-label"));
       const parts = Array.from(row.querySelectorAll?.("span[dir='auto'], div[dir='auto']") || [])
         .map((node) => clean(node.textContent)).filter(Boolean);
-      const name = label || parts[0] || clean(link.textContent);
-      const preview = parts.find((part) => part !== name) || "";
+      const usefulLabel = /^(?:chat(?:\s|·|:)|แชท)/i.test(label) ? "" : label;
+      const name = usefulLabel || parts[0] || clean(link.textContent);
+      const preview = parts.find((part) => part !== name && part !== "·") || "";
       return { id: hrefId(link.href), name, preview, href: link.href };
     }).filter((chat) => {
       if (!chat.id || seen.has(chat.id)) return false;
@@ -63,11 +67,20 @@
   function messageContainer(doc = document) {
     const main = first(doc, ["[role='main']"]) || doc;
     return first(main, [
-      "[data-scope='messages_table']",
-      "[aria-label='Messages']",
       "[role='log']",
-      "[data-testid='message-container']"
+      "[aria-label='Messages']",
+      "[data-testid='message-container']",
+      "[data-scope='messages_table']"
     ]);
+  }
+
+  function messageMetadata(label) {
+    const thai = label.match(/^เมื่อ\s+(.+?),\s*([^:]+?)(?::|$)/);
+    if (thai) return { timestamp: clean(thai[1]), sender: clean(thai[2]) };
+    const english = label.match(/^(?:sent|delivered)\s+(.+?),\s*([^:]+?)(?::|$)/i);
+    if (english) return { timestamp: clean(english[1]), sender: clean(english[2]) };
+    const sender = label.match(/^([^:,]+)(?:,|:)/);
+    return { timestamp: "", sender: clean(sender?.[1]) };
   }
 
   function extractMessages(doc = document) {
@@ -78,7 +91,7 @@
     // A known message container is authoritative. Never widen to role=main
     // merely because one of its child selector variants is absent.
     if (container) {
-      for (const selector of ["[data-message-id]", "[role='row']", "[role='listitem']", "[role='gridcell']"]) {
+      for (const selector of ["[role='article']", "[data-message-id]", "[role='row']", "[role='listitem']", "[role='gridcell']"]) {
         nodes = Array.from(container.querySelectorAll(selector));
         if (nodes.length) break;
       }
@@ -92,14 +105,18 @@
     return nodes.map((node, index) => {
       const textNodes = node.matches?.("div[dir='auto']")
         ? [node]
-        : Array.from(node.querySelectorAll?.("div[dir='auto']") || []);
+        : Array.from(node.querySelectorAll?.("div[dir='auto']") || [])
+          .filter((item) => !item.querySelector?.("div[dir='auto']"));
       const text = clean(textNodes.map((item) => item.textContent).join(" "));
-      const label = clean(node.getAttribute?.("aria-label"));
+      const scope = first(node, ["[data-scope='messages_table'][aria-label]", "[data-scope='messages_table']"]);
+      const label = clean(node.getAttribute?.("aria-label") || scope?.getAttribute?.("aria-label"));
+      const metadata = messageMetadata(label);
       const timeNode = node.querySelector?.("time, abbr, [data-tooltip-content]");
-      const timestamp = clean(timeNode?.getAttribute?.("datetime") || timeNode?.getAttribute?.("data-tooltip-content") || timeNode?.textContent);
-      const senderMatch = label.match(/^([^:,]+)(?:,|:)/);
-      const id = node.getAttribute?.("data-message-id") || `visible-${index}`;
-      return text ? { id, sender: senderMatch?.[1] || "", text, timestamp, ariaLabel: label } : null;
+      const timestamp = clean(timeNode?.getAttribute?.("datetime") || timeNode?.getAttribute?.("data-tooltip-content") || timeNode?.textContent) || metadata.timestamp;
+      const id = node.getAttribute?.("data-message-id")
+        || node.querySelector?.("[data-message-id]")?.getAttribute?.("data-message-id")
+        || `visible-${index}`;
+      return text ? { id, sender: metadata.sender, text, timestamp, ariaLabel: label } : null;
     }).filter((message) => {
       if (!message) return false;
       const key = `${message.id}\u0000${message.sender}\u0000${message.text}\u0000${message.timestamp}`;
@@ -195,7 +212,6 @@
 
   function setComposerText(composer, text) {
     composer.focus();
-    composer.dispatchEvent(inputEvent(composer, "beforeinput", { inputType: "insertText", data: text }));
     const tag = clean(composer.tagName).toUpperCase();
     if (tag === "TEXTAREA" || tag === "INPUT") {
       const view = composer.ownerDocument?.defaultView || globalThis;
@@ -203,14 +219,36 @@
       const setter = prototype && Object.getOwnPropertyDescriptor(prototype, "value")?.set;
       if (setter) setter.call(composer, text);
       else composer.value = text;
+      composer.dispatchEvent(inputEvent(composer, "input", { inputType: "insertText", data: text }));
+      composer.dispatchEvent(inputEvent(composer, "change"));
     } else {
       const doc = composer.ownerDocument || document;
-      const inserted = typeof doc.execCommand === "function" && doc.execCommand("selectAll", false, null)
-        && doc.execCommand("insertText", false, text);
-      if (!inserted) composer.textContent = text;
+      // execCommand emits the browser's native beforeinput/input sequence, which
+      // Lexical consumes as one controlled edit. Dispatching those events again
+      // makes Messenger insert the same text multiple times.
+      const selection = doc.getSelection?.();
+      const range = doc.createRange?.();
+      if (selection && range) {
+        range.selectNodeContents(composer);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      const inserted = typeof doc.execCommand === "function" && doc.execCommand("insertText", false, text);
+      if (!inserted) {
+        composer.textContent = text;
+        composer.dispatchEvent(inputEvent(composer, "input", { inputType: "insertText", data: text }));
+      } else {
+        // In an extension message task Chrome can report execCommand success
+        // without Lexical committing the edit. Verify the observable editor
+        // state and fall back to one controlled DOM/input update if it stayed
+        // unchanged. A normal Lexical commit wins before this timer fires.
+        setTimeout(() => {
+          if (composer.isConnected === false || composerText(composer) === text) return;
+          composer.textContent = text;
+          composer.dispatchEvent(inputEvent(composer, "input", { inputType: "insertText", data: text }));
+        }, 100);
+      }
     }
-    composer.dispatchEvent(inputEvent(composer, "input", { inputType: "insertText", data: text }));
-    composer.dispatchEvent(inputEvent(composer, "change"));
   }
 
   function composerText(composer) {
@@ -225,7 +263,9 @@
     if (!composer) throw new Error("Messenger composer not found; open an individual conversation and retry");
     const previousIds = new Set(extractMessages(env.document).map((message) => message.id));
     setComposerText(composer, text);
-    await waitFor(() => composerText(composer) === text, 500, "Messenger composer to accept text");
+    // Messenger's Lexical editor commits native edits asynchronously across the
+    // extension isolated-world boundary. Live Chrome can take well over 500 ms.
+    await waitFor(() => composerText(composer) === text, COMPOSER_WAIT_MS, "Messenger composer to accept text");
     const sendButton = Array.from(env.document.querySelectorAll("[role='button'], button"))
       .find((node) => /^(send|ส่ง)$/i.test(clean(node.getAttribute?.("aria-label") || node.textContent)) && visible(node));
     if (sendButton) {

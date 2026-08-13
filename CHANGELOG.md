@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Messenger conversation extraction now targets current thread-list rows instead of generic sidebar navigation links.
+- Messenger message extraction now reads `role=log` article nodes and their localized accessibility metadata.
+- Messenger's Lexical composer now receives one native controlled edit, preventing duplicated draft text and send timeouts.
 - Group search no longer treats people/profile result cards as posts.
 - Post-dialog extraction now selects the requested post instead of unrelated background-feed articles.
 - Comment reactions and media are no longer reported as top-level post metadata.
