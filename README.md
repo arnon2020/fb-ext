@@ -10,6 +10,28 @@ A local-only Chrome Extension (Manifest V3) that exposes visible Facebook feed a
 - [Architecture](ARCHITECTURE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
+- [Progress tracker](PROGRESS.md)
+
+## Implemented RPC Methods (14)
+
+### Feed & Navigation
+- `read_feed` — read visible Facebook feed posts
+- `open_facebook` / `open_messenger` — navigate to Facebook/Messenger
+
+### Messenger
+- `list_chats` — list visible Messenger conversations
+- `read_chat` — read messages in a conversation
+- `send_reply` — send a chat message (consequential)
+- `open_chat` — open a specific chat
+- `list_contacts` — list Messenger contacts
+
+### Groups
+- `list_groups` — list groups the user has joined
+- `read_group_feed` — read posts in a group
+- `read_post` — read full post + comments
+- `search_in_group` — search posts within a group
+- `search_groups` — search public groups
+- `join_group` — join a public group (consequential)
 
 The extension does not contain credentials, call Facebook APIs, load remote code, track activity, or send data anywhere except the loopback bridge. It operates on pages where the Chrome user is already signed in.
 
