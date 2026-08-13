@@ -35,6 +35,93 @@ A local-only Chrome Extension (Manifest V3) that exposes visible Facebook feed a
 
 The extension does not contain credentials, call Facebook APIs, load remote code, track activity, or send data anywhere except the loopback bridge. It operates on pages where the Chrome user is already signed in.
 
+## Quick Start
+
+This minimal loop is intended for an AI agent running on the same machine as Chrome.
+
+### Prerequisites
+
+- Chrome is open and signed in to Facebook.
+- The unpacked extension is loaded through `chrome://extensions` → **Load unpacked**.
+- The bridge server is running with `npm start` and listening on `127.0.0.1:19850`.
+
+### Connect
+
+Install the Python WebSocket client with `python3 -m pip install websockets`, then connect to the loopback bridge:
+
+```python
+import asyncio
+import json
+
+import websockets
+
+
+async def main():
+    async with websockets.connect("ws://127.0.0.1:19850/") as ws:
+        # 1. Check unread activity.
+        await ws.send(json.dumps({
+            "jsonrpc": "2.0", "id": 1,
+            "method": "get_unread_counts", "params": {}
+        }))
+        counts = json.loads(await ws.recv())
+
+        # 2. Read chats currently marked unread in rendered Messenger DOM.
+        if counts["result"]["messages"] > 0:
+            await ws.send(json.dumps({
+                "jsonrpc": "2.0", "id": 2,
+                "method": "list_chats", "params": {"limit": 30}
+            }))
+            chats = json.loads(await ws.recv())
+            request_id = 3
+            for chat in chats["result"]["chats"]:
+                if chat.get("unread"):
+                    await ws.send(json.dumps({
+                        "jsonrpc": "2.0", "id": request_id,
+                        "method": "read_chat",
+                        "params": {"chat_id": chat["id"], "limit": 10}
+                    }))
+                    messages = json.loads(await ws.recv())
+                    request_id += 1
+                    # Process messages and, after validating the exact target,
+                    # optionally issue a separate send_reply request.
+                    print(chat["name"], messages["result"]["messages"])
+
+
+asyncio.run(main())
+```
+
+### Node.js Example
+
+Install `ws` in the client project with `npm install ws`:
+
+```javascript
+const WebSocket = require("ws");
+const ws = new WebSocket("ws://127.0.0.1:19850/");
+
+ws.on("open", () => {
+  ws.send(JSON.stringify({
+    jsonrpc: "2.0", id: 1,
+    method: "read_feed", params: { limit: 10 }
+  }));
+});
+
+ws.on("message", (data) => {
+  const response = JSON.parse(data);
+  console.log(response);
+});
+```
+
+### Common Workflows
+
+- **Poll for new activity:** call `get_unread_counts` every 5–10 minutes.
+- **Read and reply to messages:** `list_chats` → `read_chat` → `send_reply`.
+- **Monitor groups:** `list_groups` → `read_group_feed`.
+- **Check notifications:** call `read_notifications`.
+
+### Consequential Actions
+
+Methods that write to Facebook must be authorized and validated by the calling agent for the exact target before execution. `create_post`, `comment_post`, `react_post`, and `join_group` additionally require `confirm: true`. `send_reply` does not accept that parameter; clients must instead verify the exact `chat_id` (and should verify its visible name) before calling it. Automated sending should be restricted to a uniquely verified self-chat unless the user explicitly authorizes another recipient.
+
 ## Architecture
 
 Chrome MV3 service workers cannot listen on TCP ports. A small dependency-free Node.js bridge listens on `127.0.0.1:19850`. The service worker talks to the registered native host through Chrome Native Messaging; that host connects to the bridge's extension endpoint. AI agents connect to `/` and send JSON-RPC requests.
