@@ -2,6 +2,15 @@
 
 A local-only Chrome Extension (Manifest V3) that exposes visible Facebook feed and Messenger actions to an AI agent through JSON-RPC over WebSocket.
 
+## Documentation
+
+- [Setup guide](docs/SETUP.md)
+- [JSON-RPC API reference](docs/RPC_API.md)
+- [Error codes](docs/ERROR_CODES.md)
+- [Architecture](ARCHITECTURE.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
+
 The extension does not contain credentials, call Facebook APIs, load remote code, track activity, or send data anywhere except the loopback bridge. It operates on pages where the Chrome user is already signed in.
 
 ## Architecture
