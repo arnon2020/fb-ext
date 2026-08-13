@@ -56,6 +56,10 @@
     return chats;
   }
 
+  function contactsFromChats(chats = chatCache) {
+    return chats.map(({ id, name }) => ({ id, name }));
+  }
+
   function messageContainer(doc = document) {
     const main = first(doc, ["[role='main']"]) || doc;
     return first(main, [
@@ -111,6 +115,24 @@
       .find((link) => hrefId(link.href) === String(chatId)) || null;
   }
 
+  function resolveChat(params, doc = document) {
+    const hasId = typeof params?.chat_id === "string" && params.chat_id.trim() !== "";
+    const hasName = typeof params?.chat_name === "string" && params.chat_name.trim() !== "";
+    if (hasId === hasName) throw new Error("Exactly one of chat_id or chat_name is required");
+    const chats = extractChats(doc);
+    if (hasId) {
+      const wanted = params.chat_id.trim();
+      const chat = chats.find((candidate) => candidate.id === wanted);
+      if (!chat) throw new Error(`Conversation not visible in the conversation list: ${wanted}`);
+      return chat;
+    }
+    const wanted = clean(params.chat_name).toLocaleLowerCase();
+    const matches = chats.filter((candidate) => clean(candidate.name).toLocaleLowerCase() === wanted);
+    if (!matches.length) throw new Error(`No visible conversation named: ${clean(params.chat_name)}`);
+    if (matches.length > 1) throw new Error(`Multiple visible conversations are named: ${clean(params.chat_name)}; use chat_id`);
+    return matches[0];
+  }
+
   function waitFor(predicate, timeoutMs, description) {
     const started = Date.now();
     return new Promise((resolve, reject) => {
@@ -141,6 +163,12 @@
       const replaced = Boolean(currentContainer) && currentContainer !== previousContainer;
       return selected || replaced;
     }, CHAT_WAIT_MS, `Messenger conversation ${wanted} to finish loading`);
+  }
+
+  async function openChat(params, env = { document, location }) {
+    const chat = resolveChat(params, env.document);
+    await selectChat(chat.id, env);
+    return { success: true, chat: { id: chat.id, name: chat.name }, url: env.location.href };
   }
 
   function findComposer(doc = document) {
@@ -231,11 +259,26 @@
     extractChats(doc);
     runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message?.action) return false;
+      if (message.action === "fb_control_ping") {
+        sendResponse({ ready: true });
+        return false;
+      }
       if (message.action === "list_chats") {
         extractChats(doc);
         const limit = Math.max(1, Math.min(Number(message.params?.limit) || 30, 100));
         sendResponse({ result: { chats: chatCache.slice(0, limit), count: Math.min(chatCache.length, limit), url: location.href } });
         return false;
+      }
+      if (message.action === "list_contacts") {
+        sendResponse({ result: contactsFromChats(extractChats(doc)) });
+        return false;
+      }
+      if (message.action === "open_chat") {
+        openChat(message.params).then(
+          (result) => sendResponse({ result }),
+          (error) => sendResponse({ error: { code: -32013, message: error.message } })
+        );
+        return true;
       }
       if (message.action === "read_chat") {
         (async () => {
@@ -257,7 +300,7 @@
     });
   }
 
-  const api = { clean, hrefId, extractChats, extractMessages, messageContainer, findComposer, setComposerText, selectChat, sendReply };
+  const api = { clean, hrefId, extractChats, contactsFromChats, extractMessages, messageContainer, findComposer, resolveChat, setComposerText, selectChat, openChat, sendReply };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document !== "undefined" && typeof chrome !== "undefined" && chrome.runtime) install();
 })();

@@ -173,6 +173,10 @@
     refresh();
 
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (message?.action === "fb_control_ping") {
+        sendResponse({ ready: true });
+        return false;
+      }
       if (message?.action !== "read_feed") return false;
       refresh();
       const limit = requestedLimit(message.params?.limit);

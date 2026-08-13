@@ -30,13 +30,18 @@ function node({ attrs = {}, text = "", selectors = {}, matches = [], closest = n
   };
 }
 
-function conversationFixture() {
+function conversationFixture({ duplicateName = false } = {}) {
   const aliceRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [node({ text: "Alice" }), node({ text: "See you tomorrow" })] } });
   const aliceLink = node({ attrs: { href: "https://www.messenger.com/t/1001" }, closest: aliceRow });
   const duplicate = node({ attrs: { href: "https://www.messenger.com/t/1001" }, closest: aliceRow });
   const bobRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [node({ text: "Bob" })] } });
   const bobLink = node({ attrs: { href: "https://www.messenger.com/t/group%3A42", "aria-label": "Bob's group" }, closest: bobRow });
-  const list = node({ selectors: { "a[href*='/t/']": [aliceLink, duplicate, bobLink] } });
+  const links = [aliceLink, duplicate, bobLink];
+  if (duplicateName) {
+    const secondAliceRow = node({ selectors: { "span[dir='auto'], div[dir='auto']": [node({ text: "Alice" })] } });
+    links.push(node({ attrs: { href: "https://www.messenger.com/t/2002" }, closest: secondAliceRow }));
+  }
+  const list = node({ selectors: { "a[href*='/t/']": links } });
   return node({ selectors: { "[data-pagelet='MWChatList']": [list] } });
 }
 
@@ -71,7 +76,8 @@ function selectionFixture() {
   const location = { href: "https://www.messenger.com/t/old" };
   let selected = false;
   let container = node();
-  const link = node({ attrs: { href: "https://www.messenger.com/t/1001" } });
+  const row = node({ selectors: { "span[dir='auto'], div[dir='auto']": [node({ text: "Alice" })] } });
+  const link = node({ attrs: { href: "https://www.messenger.com/t/1001" }, closest: row });
   link.getAttribute = (name) => name === "aria-current" && selected ? "page" : null;
   link.click = () => {
     setTimeout(() => {
@@ -82,8 +88,9 @@ function selectionFixture() {
   };
   const main = node();
   main.querySelector = (selector) => selector === "[data-scope='messages_table']" ? container : null;
+  const list = node({ selectors: { "a[href*='/t/']": [link] } });
   const doc = node();
-  doc.querySelector = (selector) => selector === "[role='main']" ? main : null;
+  doc.querySelector = (selector) => selector === "[role='main']" ? main : selector === "[data-pagelet='MWChatList']" ? list : null;
   doc.querySelectorAll = (selector) => selector === "a[href*='/t/']" ? [link] : [];
   return { doc, location };
 }

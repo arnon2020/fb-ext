@@ -12,6 +12,26 @@ test("extracts and de-duplicates the visible conversation list", () => {
   ]);
 });
 
+test("list contacts contains only stable id and name fields", () => {
+  assert.deepEqual(messenger.contactsFromChats(messenger.extractChats(conversationFixture())), [
+    { id: "1001", name: "Alice" },
+    { id: "group:42", name: "Bob's group" }
+  ]);
+});
+
+test("resolves a visible chat by exact id or case-insensitive exact name", () => {
+  const doc = conversationFixture();
+  assert.equal(messenger.resolveChat({ chat_id: "1001" }, doc).name, "Alice");
+  assert.equal(messenger.resolveChat({ chat_name: "alice" }, doc).id, "1001");
+});
+
+test("rejects missing, conflicting, unknown and ambiguous chat selectors", () => {
+  assert.throws(() => messenger.resolveChat({}, conversationFixture()), /Exactly one/);
+  assert.throws(() => messenger.resolveChat({ chat_id: "1001", chat_name: "Alice" }, conversationFixture()), /Exactly one/);
+  assert.throws(() => messenger.resolveChat({ chat_name: "Missing" }, conversationFixture()), /No visible conversation/);
+  assert.throws(() => messenger.resolveChat({ chat_name: "Alice" }, conversationFixture({ duplicateName: true })), /Multiple visible conversations/);
+});
+
 test("extracts messages from the message container without leaking main-page text", () => {
   assert.deepEqual(messenger.extractMessages(messagesFixture()), [{
     id: "m-1", sender: "Alice", text: "Hello", timestamp: "2026-08-12T10:00:00Z", ariaLabel: "Alice: Hello"
@@ -30,6 +50,15 @@ test("waits for Messenger SPA chat selection to finish", async () => {
   const { doc, location } = selectionFixture();
   await messenger.selectChat("1001", { document: doc, location });
   assert.equal(location.href, "https://www.messenger.com/t/1001");
+});
+
+test("opens a chat by name and returns its stable identity", async () => {
+  const { doc, location } = selectionFixture();
+  assert.deepEqual(await messenger.openChat({ chat_name: "Alice" }, { document: doc, location }), {
+    success: true,
+    chat: { id: "1001", name: "Alice" },
+    url: "https://www.messenger.com/t/1001"
+  });
 });
 
 test("verifies the send UI action without claiming delivery", async () => {
