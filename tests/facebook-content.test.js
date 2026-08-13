@@ -8,11 +8,17 @@ const {
   collectGroupPosts,
   collectPosts,
   compactCount,
+  commentRenderedPost,
   createFeedReader,
+  createRenderedPost,
   extractGroups,
+  extractNotifications,
+  getUnreadCounts,
   joinRenderedGroup,
   normalizedFacebookUrl,
   readRenderedPost,
+  readProfile,
+  reactRenderedPost,
   requestedLimit,
   searchGroupResults
 } = require("../extension/facebook-content");
@@ -262,6 +268,32 @@ test("read_post prefers the permalink dialog over unrelated feed articles", () =
   assert.equal(result.post.permalink, "https://www.facebook.com/groups/123/posts/99/");
 });
 
+test("group wrapper permalink wins over an earlier shared-post link and hidden stale feed", () => {
+  const document = parseFixture(`<html>
+    <div aria-hidden="true"><article role="article">
+      <a href="/groups/123/user/1/">Stale Author</a>
+      <a href="/groups/123/posts/old/"></a>
+      <div data-ad-preview="message">Stale hidden post</div>
+    </article></div>
+    <article role="article">
+      <a href="/groups/123/user/42/">Current Author</a>
+      <a href="/source.page/posts/shared-first/">Shared source timestamp</a>
+      <a href="/groups/123/posts/99/"></a>
+      <div data-ad-rendering-role="story_message">Current wrapper text</div>
+    </article>
+  </html>`);
+  document.location.href = "https://www.facebook.com/groups/123/";
+  const feed = collectGroupPosts(document);
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].permalink, "https://www.facebook.com/groups/123/posts/99/");
+
+  document.location.href = feed[0].permalink;
+  const detail = readRenderedPost(document, undefined, 20);
+  assert.equal(detail.post.author, "Current Author");
+  assert.equal(detail.post.full_text, "Current wrapper text");
+  assert.equal(detail.post.permalink, feed[0].permalink);
+});
+
 test("parses compact Thai and English counts", () => {
   assert.equal(compactCount("2.4 พัน"), 2400);
   assert.equal(compactCount("1.5K"), 1500);
@@ -308,4 +340,144 @@ test("join action reports an existing private-group request as pending without c
   const result = await joinRenderedGroup(document, { setTimeout(callback) { callback(); } });
   assert.equal(clicks, 0);
   assert.deepEqual(result, { joined: false, pending: true, reason: "requires admin approval", group_name: "Private Club" });
+});
+
+test("extracts typed visible notifications with deterministic unknown fallback", () => {
+  const document = parseFixture(`<html><main role="main">
+    <div role="listitem" aria-label="Unread notification"><a href="/example/posts/1/?notif_id=secret">Ada mentioned you <time datetime="2026-08-13T10:00:00Z">now</time></a></div>
+    <div role="listitem"><a href="/example/posts/2/">Grace liked your post</a></div>
+    <div role="listitem"><a href="/example/posts/3/">A new visible activity</a></div>
+  </main></html>`);
+  document.location.href = "https://www.facebook.com/notifications/";
+  const notifications = extractNotifications(document);
+  assert.deepEqual(notifications, [
+    { type: "mention", text: "Ada mentioned you now", timestamp: "2026-08-13T10:00:00Z", url: "https://www.facebook.com/example/posts/1/" },
+    { type: "reaction", text: "Grace liked your post", timestamp: "", url: "https://www.facebook.com/example/posts/2/" },
+    { type: "unknown", text: "A new visible activity", timestamp: "", url: "https://www.facebook.com/example/posts/3/" }
+  ]);
+});
+
+test("reads unread navigation badges without treating absent badges as unknown counts", () => {
+  const document = parseFixture(`<html><nav>
+    <a aria-label="Notifications, 7 unread"></a>
+    <a aria-label="Messenger, unread 3"></a>
+    <a aria-label="คำขอเป็นเพื่อน ใหม่ 2"></a>
+  </nav></html>`);
+  document.location.href = "https://www.facebook.com/";
+  assert.deepEqual(getUnreadCounts(document), {
+    notifications: 7,
+    messages: 3,
+    url: "https://www.facebook.com/"
+  });
+});
+
+test("reads visible profile identity, bio, work and education", () => {
+  const document = parseFixture(`<html><main role="main"><h1>Ada Example</h1>
+    <div data-testid="profile_intro_card_bio">Builds robots</div>
+    <div data-profile-section="work"><li>Robotics Lab</li></div>
+    <div data-profile-section="education"><li>Example University</li></div>
+  </main></html>`);
+  document.location.href = "https://www.facebook.com/ada.example/";
+  assert.deepEqual(readProfile(document), {
+    name: "Ada Example",
+    bio: "Builds robots",
+    work: ["Robotics Lab"],
+    education: ["Example University"]
+  });
+});
+
+test("reacts only through the exact rendered reaction control", async () => {
+  const document = parseFixture(`<html><article role="article">
+    <a href="/example/posts/1/">now</a><div data-ad-preview="message">Post</div>
+    <button role="button" aria-label="Like">Like</button>
+  </article></html>`);
+  document.location.href = "https://www.facebook.com/example/posts/1/";
+  const button = document.querySelectorAll("button")[0];
+  let clicks = 0;
+  button.click = () => { clicks += 1; button.attributes["aria-pressed"] = "true"; };
+  const result = await reactRenderedPost(document, { type: "like", confirm: true }, { setTimeout(callback) { callback(); } });
+  assert.equal(clicks, 1);
+  assert.deepEqual(result, { reacted: true, type: "like" });
+});
+
+test("reaction DOM action independently refuses missing confirmation", async () => {
+  const document = parseFixture(`<html><article role="article"><a href="/example/posts/1/">now</a><div data-ad-preview="message">Post</div><button role="button" aria-label="Like">Like</button></article></html>`);
+  document.location.href = "https://www.facebook.com/example/posts/1/";
+  await assert.rejects(() => reactRenderedPost(document, { type: "like" }, { setTimeout }), /explicit confirmation/);
+});
+
+function writeEnvironment(document) {
+  return {
+    document,
+    Event: class { constructor(type) { this.type = type; } },
+    setTimeout(callback) { callback(); },
+    getComputedStyle() { return { display: "block", visibility: "visible" }; }
+  };
+}
+
+test("create_post uses the exact create dialog and reports only UI acknowledgement", async () => {
+  const document = parseFixture(`<html>
+    <button role="button">Create Post</button>
+    <div role="dialog"><textarea aria-label="Write a post"></textarea><button role="button">Post</button></div>
+  </html>`);
+  const [opener, submit] = document.querySelectorAll("button");
+  const editor = document.querySelectorAll("textarea")[0];
+  editor.value = "";
+  editor.focus = () => {};
+  editor.dispatchEvent = () => true;
+  let openerClicks = 0;
+  let submittedText = "";
+  opener.click = () => { openerClicks += 1; };
+  submit.click = () => { submittedText = editor.value; editor.value = ""; };
+  const result = await createRenderedPost(document, writeEnvironment(document), {
+    target: "feed", text: "Fixture post", link: "https://example.com/resource#fragment", confirm: true
+  });
+  assert.equal(openerClicks, 1);
+  assert.equal(submittedText, "Fixture post\nhttps://example.com/resource");
+  assert.deepEqual(result, {
+    submitted: true,
+    target: { type: "feed" },
+    link: "https://example.com/resource",
+    verification: "editor_cleared",
+    publication_verified: false
+  });
+});
+
+test("comment_post scopes its editor and submit control to the requested post", async () => {
+  const document = parseFixture(`<html><article role="article">
+    <a href="/groups/123/posts/99/">now</a>
+    <div data-ad-preview="message">Requested post</div>
+    <textarea aria-label="Write a comment"></textarea>
+    <button role="button">Comment</button>
+  </article></html>`);
+  document.location.href = "https://www.facebook.com/groups/123/posts/99/";
+  const editor = document.querySelectorAll("textarea")[0];
+  editor.value = "";
+  editor.focus = () => {};
+  editor.dispatchEvent = () => true;
+  document.querySelectorAll("button")[0].click = () => { editor.value = ""; };
+  const result = await commentRenderedPost(document, writeEnvironment(document), {
+    post_url: document.location.href, text: "Fixture comment", confirm: true
+  });
+  assert.deepEqual(result, {
+    submitted: true,
+    post_url: document.location.href,
+    verification: "editor_cleared",
+    publication_verified: false
+  });
+});
+
+test("post writes fail closed without explicit confirmation or exact controls", async () => {
+  const createDocument = parseFixture(`<html></html>`);
+  const createEnvironment = writeEnvironment(createDocument);
+  await assert.rejects(createRenderedPost(createDocument, createEnvironment, { target: "feed", text: "x" }), /explicit confirmation/);
+  await assert.rejects(createRenderedPost(createDocument, createEnvironment, { target: "feed", text: "x", confirm: true }), /control not found/);
+  await assert.rejects(createRenderedPost(createDocument, createEnvironment, {
+    target: "feed", text: "x", link: "file:///tmp/no", confirm: true
+  }), /valid HTTP\(S\)/);
+  const commentDocument = parseFixture(`<html><article role="article"><div data-ad-preview="message">Post</div></article></html>`);
+  commentDocument.location.href = "https://www.facebook.com/example/posts/1/";
+  await assert.rejects(commentRenderedPost(commentDocument, writeEnvironment(commentDocument), {
+    post_url: commentDocument.location.href, text: "x", confirm: true
+  }), /editor not found/);
 });

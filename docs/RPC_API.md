@@ -14,11 +14,15 @@ Results reflect the DOM currently rendered by Facebook or Messenger. The extensi
 
 | Class | Methods |
 | --- | --- |
-| Read-only | `read_feed`, `list_chats`, `list_contacts`, `read_chat`, `list_groups`, `read_group_feed`, `read_post`, `search_in_group`, `search_groups` |
+| Read-only | `read_feed`, `read_notifications`, `get_unread_counts`, `read_profile`, `list_chats`, `list_contacts`, `read_chat`, `list_groups`, `read_group_feed`, `read_post`, `search_in_group`, `search_groups` |
 | Navigation-only | `open_facebook`, `open_messenger`, `open_chat` |
-| Consequential | `send_reply`, `join_group` |
+| Consequential | `send_reply`, `join_group`, `react_post`, `create_post`, `comment_post` |
 
 Consequential calls require client-side authorization for the exact target. Automated live `send_reply` tests are restricted to a uniquely verified self-chat. `join_group` additionally fails unless `params.confirm` is exactly `true`.
+
+`react_post` likewise requires `params.confirm: true`, an exact validated Facebook post URL, and one explicit `params.type` from `like`, `love`, `haha`, `wow`, `sad`, or `angry`.
+
+`create_post` and `comment_post` require `params.confirm: true` and non-empty text. Creation requires `target: "feed"` or `target: "group"`; the group target also requires `group_id`. Its optional `link` must be HTTP(S). Comments require one validated exact `post_url`.
 
 ## Navigation
 
@@ -83,6 +87,40 @@ Params:
 ```
 
 Errors: `-32602`, `-32000`, `-32002`, `-32003`.
+
+### `read_notifications`, `get_unread_counts`, and `read_profile` — read-only
+
+`read_notifications` navigates to Facebook Notifications and returns visible rows only. Optional `limit` defaults to `20` and is clamped to `1..100`. `get_unread_counts` reads rendered navigation badge labels without navigation. `read_profile` navigates to `/me/` by default; optional `profile_url` must be an HTTPS Facebook profile URL.
+
+```json
+{"jsonrpc":"2.0","id":11,"method":"read_notifications","params":{"limit":20}}
+{"jsonrpc":"2.0","id":12,"method":"get_unread_counts"}
+{"jsonrpc":"2.0","id":13,"method":"read_profile","params":{"profile_url":"https://www.facebook.com/example.user"}}
+```
+
+Every notification contains required `type`, `text`, `timestamp`, and normalized Facebook `url` fields. Deterministic types include `mention`, `reaction`, `comment`, `friend_request`, `birthday`, and `group`; unmatched rendered rows use `unknown`. Unread counts contain `notifications`, `messages`, and `url`. Profile results contain visible `name`, `bio`, `work[]`, and `education[]`.
+
+### `react_post` — consequential
+
+Navigates to an exact validated post and activates only the requested rendered reaction control. It refuses before navigation unless confirmation and all parameters are valid.
+
+```json
+{"jsonrpc":"2.0","id":14,"method":"react_post","params":{"post_url":"https://www.facebook.com/example.user/posts/42","type":"love","confirm":true}}
+```
+
+Success returns exactly the reaction acknowledgement fields `reacted: true` and normalized `type`. Errors include `-32602`, page communication errors, and `-32023` when the rendered reaction interaction fails.
+
+### `create_post` and `comment_post` — consequential
+
+`create_post` publishes through one exact rendered create-post dialog on either the signed-in user's feed (`target: "feed"`) or one explicit group (`target: "group"` plus `group_id`). Optional `link` is normalized and appended to the post text. `comment_post` scopes both its editor and submit control to one exact validated post URL. Both refuse before navigation without `confirm: true` and non-empty `text`.
+
+```json
+{"jsonrpc":"2.0","id":15,"method":"create_post","params":{"target":"feed","text":"Hello","link":"https://example.com/resource","confirm":true}}
+{"jsonrpc":"2.0","id":16,"method":"create_post","params":{"target":"group","group_id":"12345","text":"Hello group","confirm":true}}
+{"jsonrpc":"2.0","id":17,"method":"comment_post","params":{"post_url":"https://www.facebook.com/example/posts/42","text":"Thanks","confirm":true}}
+```
+
+Success reports `submitted: true`, local `verification`, and `publication_verified: false`. Local editor acknowledgement does not prove server publication or audience visibility. Content failures use `-32024` for creation and `-32025` for comments.
 
 ## Messenger
 

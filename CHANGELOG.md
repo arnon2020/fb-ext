@@ -8,8 +8,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Facebook Groups RPCs: `list_groups`, `read_group_feed`, `read_post`, `search_in_group`, and `search_groups`.
 - Explicitly confirmed `join_group` action with immediate-join and pending-approval results.
+- Explicitly confirmed `create_post` and `comment_post` actions with exact `feed`/`group` target routing, optional validated HTTP(S) links, and fail-closed rendered controls.
 - Semantic extraction for group lists, group posts, full post text, media, rendered comments, engagement counts, privacy, and activity metadata.
-- Strict validation for Facebook group identifiers, post URLs, search queries, and join confirmation.
+- Strict validation for Facebook group identifiers, post URLs, search queries, write text, exact post targets, and consequential-action confirmation.
 
 ### Changed
 
