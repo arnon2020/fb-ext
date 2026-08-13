@@ -5,35 +5,34 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { createBridge } = require("../bridge/server");
 const root = path.resolve(__dirname, "..");
-const chromeBin = process.env.CHROME_BIN || path.join(os.homedir(), ".cache/puppeteer/chrome/linux-149.0.7827.22/chrome-linux64/chrome");
+const sourceChrome = path.dirname(process.env.CHROME_BIN || path.join(os.homedir(), ".cache/puppeteer/chrome/linux-149.0.7827.22/chrome-linux64/chrome"));
 const extensionId = "bbfgcblmbpkmgpihncnajcpbdnpejpfd";
 
 class Cdp {
-  constructor(child) {
-    this.child = child; this.id = 1; this.pending = new Map(); this.buffer = Buffer.alloc(0);
-    child.stdio[4].on("data", chunk => this.data(chunk));
+  constructor(url) {
+    this.socket = new WebSocket(url); this.id = 1; this.pending = new Map();
+    this.socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data); const pending = this.pending.get(message.id); if (!pending) return;
+      this.pending.delete(message.id); message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
+    };
   }
-  data(chunk) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    for (;;) {
-      const end = this.buffer.indexOf(0); if (end < 0) return;
-      const message = JSON.parse(this.buffer.subarray(0, end)); this.buffer = this.buffer.subarray(end + 1);
-      if (!message.id) continue;
-      const pending = this.pending.get(message.id); if (!pending) continue;
-      this.pending.delete(message.id);
-      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
-    }
-  }
+  async open() { await new Promise((resolve, reject) => { this.socket.onopen = resolve; this.socket.onerror = reject; }); }
   send(method, params = {}, sessionId) {
     const id = this.id++; const message = { id, method, params }; if (sessionId) message.sessionId = sessionId;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.child.stdio[3].write(JSON.stringify(message) + "\0");
+      this.socket.send(JSON.stringify(message));
     });
   }
+  close() { this.socket.close(); }
+}
+function sudo(args) {
+  const result = spawnSync("sudo", ["-n", ...args], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`sudo ${args.join(" ")} failed: ${result.stderr}`);
+  return result.stdout;
 }
 async function retry(label, operation, timeout = 15000) {
   const deadline = Date.now() + timeout;
@@ -64,13 +63,17 @@ function rpc(port, method, params, id) {
 }
 async function main() {
   const stage = value => fs.writeSync(2, "smoke:auto-open stage=" + value + "\n");
-  assert.ok(fs.existsSync(chromeBin), "CfT missing: " + chromeBin);
+  assert.ok(fs.existsSync(path.join(sourceChrome, "chrome")), "CfT distribution missing: " + sourceChrome);
+  assert.equal(spawnSync("sudo", ["-n", "true"]).status, 0, "passwordless sudo is required for isolated smoke");
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fb-auto-open-smoke-"));
   const profile = path.join(temporaryRoot, "profile");
   const extensionDir = path.join(temporaryRoot, "extension");
+  const chromeDir = path.join(temporaryRoot, "chrome");
+  const nativeDir = path.join(temporaryRoot, "native");
+  const bridgeDir = path.join(temporaryRoot, "bridge");
   const hostDir = path.join(profile, "NativeMessagingHosts");
   const fixtures = fixtureServer();
-  let chrome; let bridge;
+  let chrome; let bridge; let cdp; let chromeStderr = "";
   try {
     stage("fixture-start");
     await new Promise((resolve, reject) => { fixtures.once("error", reject); fixtures.listen(0, "127.0.0.1", resolve); });
@@ -79,7 +82,12 @@ async function main() {
     await new Promise((resolve, reject) => { bridge.server.once("error", reject); bridge.listen(resolve); });
     const bridgePort = bridge.server.address().port;
     stage("bridge-ready");
+    fs.cpSync(sourceChrome, chromeDir, { recursive: true });
     fs.cpSync(path.join(root, "extension"), extensionDir, { recursive: true });
+    fs.mkdirSync(nativeDir);
+    fs.mkdirSync(bridgeDir);
+    fs.cpSync(path.join(root, "native/host.js"), path.join(nativeDir, "host.js"));
+    fs.cpSync(path.join(root, "bridge/server.js"), path.join(bridgeDir, "server.js"));
     const manifestPath = path.join(extensionDir, "manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath));
     manifest.host_permissions.push("http://127.0.0.1:" + fixturePort + "/*");
@@ -98,15 +106,31 @@ async function main() {
     fs.writeFileSync(backgroundPath, background);
     fs.mkdirSync(hostDir, { recursive: true });
     const hostManifest = JSON.parse(fs.readFileSync(path.join(root, "native/com.fb_control.bridge.json")));
-    hostManifest.path = path.join(root, "native/host.js");
+    hostManifest.path = path.join(nativeDir, "host.js");
     fs.writeFileSync(path.join(hostDir, "com.fb_control.bridge.json"), JSON.stringify(hostManifest));
-    chrome = spawn(chromeBin, ["--headless=new", "--no-sandbox", "--no-proxy-server", "--remote-debugging-pipe", "--user-data-dir=" + profile, "--disable-extensions-except=" + extensionDir, "--load-extension=" + extensionDir, "chrome-extension://" + extensionId + "/setup.html"], {
-      env: { ...process.env, FB_CONTROL_PORT: String(bridgePort) }, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"]
+    fs.chmodSync(path.join(nativeDir, "host.js"), 0o755);
+    sudo(["chown", "-R", "nobody:nogroup", temporaryRoot]);
+    chrome = spawn("sudo", ["-n", "-u", "nobody", "env", `XDG_CONFIG_HOME=${temporaryRoot}/config`, `XDG_CACHE_HOME=${temporaryRoot}/cache`, `FB_CONTROL_PORT=${bridgePort}`, path.join(chromeDir, "chrome"), "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-breakpad", "--disable-crash-reporter", "--noerrdialogs", "--no-proxy-server", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--disable-extensions-except=" + extensionDir, "--load-extension=" + extensionDir, "chrome-extension://" + extensionId + "/setup.html"], {
+      detached: true, stdio: ["ignore", "ignore", "pipe"]
     });
-    const cdp = new Cdp(chrome);
+    chrome.stderr.on("data", chunk => { chromeStderr = (chromeStderr + chunk).slice(-20000); });
+    const portFile = path.join(profile, "DevToolsActivePort");
+    const portData = await retry("DevToolsActivePort", () => {
+      const result = spawnSync("sudo", ["-n", "cat", portFile], { encoding: "utf8" });
+      return result.status === 0 ? result.stdout.trim().split("\n") : null;
+    });
+    cdp = new Cdp(`ws://127.0.0.1:${portData[0]}${portData[1]}`);
+    await cdp.open();
     const setup = await retry("setup target", async () => (await cdp.send("Target.getTargets")).targetInfos.find(target => target.url.endsWith("/setup.html")));
     const attached = await cdp.send("Target.attachToTarget", { targetId: setup.targetId, flatten: true });
-    await cdp.send("Runtime.evaluate", { expression: "document.querySelector('#connect').click()" }, attached.sessionId);
+    const setupStatus = await retry("setup authorization", async () => {
+      const setupResult = await cdp.send("Runtime.evaluate", {
+        expression: "(()=>{const button=document.querySelector('#connect');const status=document.querySelector('#status')?.textContent;if(!button)return null;if(status==='Not connected.')button.click();return document.querySelector('#status')?.textContent})()",
+        returnByValue: true
+      }, attached.sessionId);
+      return setupResult.result.value && setupResult.result.value !== "Not connected." ? setupResult.result.value : null;
+    });
+    stage("setup-status=" + setupStatus);
     await retry("native bridge", async () => (await (await fetch("http://127.0.0.1:" + bridgePort + "/health")).json()).extensionConnected);
     stage("native-ready");
     const results = [];
@@ -131,14 +155,22 @@ async function main() {
     assert.equal(results[6].result.messages[0].text, "Hello fixture");
     console.log("Fixture origin: http://127.0.0.1:" + fixturePort);
     console.log("Real Chrome auto-open/content-script fixture smoke passed (not a live Facebook account test)");
+  } catch (error) {
+    fs.writeSync(2, chromeStderr + "\n");
+    throw error;
   } finally {
-    if (chrome) chrome.kill("SIGTERM");
+    cdp?.close();
+    if (chrome?.pid) {
+      try { process.kill(-chrome.pid, "SIGTERM"); } catch (_) {}
+      await Promise.race([new Promise(resolve => chrome.once("exit", resolve)), new Promise(resolve => setTimeout(resolve, 3000))]);
+      if (chrome.exitCode === null) try { process.kill(-chrome.pid, "SIGKILL"); } catch (_) {}
+    }
     if (bridge) await Promise.race([
       new Promise(resolve => bridge.close(resolve)),
       new Promise(resolve => setTimeout(resolve, 1000))
     ]);
     await new Promise(resolve => fixtures.close(resolve));
-    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+    sudo(["rm", "-rf", temporaryRoot]);
   }
 }
 main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

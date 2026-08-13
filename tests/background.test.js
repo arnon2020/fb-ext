@@ -85,7 +85,17 @@ async function loadBackground(options = {}) {
       }
     }
   };
-  vm.runInNewContext(source, { chrome, clearInterval, clearTimeout, console, Date, Promise, setInterval, setTimeout, URL });
+  vm.runInNewContext(source, {
+    chrome,
+    clearInterval() {},
+    clearTimeout,
+    console,
+    Date,
+    Promise,
+    setInterval() { return 1; },
+    setTimeout,
+    URL
+  });
   await new Promise((resolve) => setImmediate(resolve));
   return { chrome, createdTabs, onRemoved, onUpdated, ports, runtimeListeners, sentMessages };
 }

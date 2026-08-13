@@ -119,10 +119,13 @@ async function prepareTab(route, alwaysCreate = false) {
 }
 
 function sendContentMessage(tabId, message, timeoutMs = CONTENT_RESPONSE_TIMEOUT_MS) {
-  return Promise.race([
-    chrome.tabs.sendMessage(tabId, message),
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for content-script action ${message.action}`)), timeoutMs))
-  ]);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for content-script action ${message.action}`)), timeoutMs);
+    chrome.tabs.sendMessage(tabId, message).then(
+      (response) => { clearTimeout(timer); resolve(response); },
+      (error) => { clearTimeout(timer); reject(error); }
+    );
+  });
 }
 
 function validateParams(method, params) {
