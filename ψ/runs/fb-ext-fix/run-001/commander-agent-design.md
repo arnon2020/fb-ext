@@ -9,14 +9,20 @@ Commander Agent คือ process ที่รับเป้าหมายจ�
 
 คำว่า “เหมือนผู้ใช้” ในที่นี้หมายถึงการเลือก action และส่งคำสั่ง ไม่ได้แปลว่า agent มีสิทธิ์ทำทุกอย่างแทนผู้ใช้ คำสั่งอ่านกับคำสั่งเขียนต้องผ่าน policy คนละระดับ โดยเฉพาะ `send_reply` ซึ่งก่อผลกับบุคคลภายนอก
 
-Phase 1 มี method ที่ใช้งานได้จริงสี่รายการ:
+หลัง Task 1 extension มี method ที่ implement แล้วแปดรายการ:
 
+- `open_facebook` เปิด Facebook tab ใหม่และรอ page/content script พร้อม
+- `open_messenger` เปิด Messenger tab ใหม่และรอ page/content script พร้อม
 - `read_feed` อ่านโพสต์ที่ render อยู่ใน Facebook tab
 - `list_chats` แสดงบทสนทนาที่มองเห็นอยู่ใน Messenger
+- `list_contacts` คืนรายชื่อที่มองเห็นในรูป `{id,name}`
+- `open_chat` เปิดบทสนทนาด้วย `chat_id` หรือ `chat_name` อย่างใดอย่างหนึ่ง แล้วคืน `chat:{id,name}`
 - `read_chat` อ่านข้อความที่ render อยู่ในบทสนทนา
 - `send_reply` กรอกและส่งข้อความผ่าน UI ของ Messenger
 
-ฟังก์ชันอย่างค้นหารายชื่อผู้ติดต่อ เปิดแชตด้วยชื่อ ตั้งเวลาติดตาม หรือ auto-reply ยังไม่ใช่ method ของ extension ตอนนี้ ถ้า Commander ต้องใช้ ต้องเพิ่ม capability และ test ใน phase ถัดไปก่อน
+ทุก method เตรียม tab ให้อัตโนมัติ ถ้ายังไม่มี Facebook/Messenger tab ระบบจะเปิด URL ที่กำหนด รอ tab โหลด แล้วรอ content script ตอบ ping ก่อนยิง action จริง ส่วน `open_facebook` กับ `open_messenger` ตั้งใจเปิด tab ใหม่ทุกครั้ง
+
+contract เหล่านี้ผ่าน unit test และ deterministic Chrome fixture smoke แล้ว แต่ยังไม่ถือว่า live-verified กับบัญชี Facebook/Messenger จริง Selector, login state และ UI production ยังอาจทำให้คำสั่งล้มเหลว ฟังก์ชันอย่างค้นหา contact directory ทั้งบัญชี ตั้งเวลาติดตาม หรือ auto-reply ยังไม่ใช่ method ของ extension ถ้า Commander ต้องใช้ ต้องเพิ่ม capability และ live verification ใน phase ถัดไปก่อน
 
 ## สถาปัตยกรรมที่แนะนำ
 
@@ -91,7 +97,7 @@ Trust boundary: user / operator
 6. content script อ่าน DOM ที่ render อยู่และส่ง result ย้อนกลับเส้นทางเดิม
 7. bridge คืน `id` เดิมของ Commander เพื่อให้จับคู่ request ได้
 
-Commander ต้องถือว่า result เป็น snapshot ของ UI ไม่ใช่ข้อมูลจาก server ของ Facebook ถ้าไม่มี tab, content script ติดต่อไม่ได้ หรือ browser timeout ต้องหยุด action ที่พึ่งพาข้อมูลนั้น ห้ามเดาค่าต่อเอง
+Commander ต้องถือว่า result เป็น snapshot ของ UI ไม่ใช่ข้อมูลจาก server ของ Facebook ถ้า auto-open แล้ว page โหลดไม่จบ, ยังไม่ได้ login, content script ไม่พร้อม หรือ browser timeout ต้องหยุด action ที่พึ่งพาข้อมูลนั้น ห้ามเดาค่าต่อเอง
 
 ## Trust boundaries, identity และ authentication
 
@@ -183,11 +189,15 @@ gate ต้อง fail closed:
 
 ### รายชื่อผู้ติดต่อ
 
-Commander อาจสร้าง contact index จากรายการแชตที่มองเห็นผ่าน `list_chats` ได้ แต่ยังไม่มี method สำหรับค้นหา contact directory ทั้งบัญชีหรือ resolve ชื่อที่ซ้ำ Capability นี้ต้องมี data model และ privacy policy เพิ่ม
+Commander เรียก `list_contacts` ได้แล้ว ผลลัพธ์เป็น array ที่มีเฉพาะ `{id,name}` จาก conversation rows ที่มองเห็นอยู่ ถ้ายังไม่มี Messenger tab ระบบจะเปิดให้เอง แต่ contract นี้ไม่ใช่ contact directory ทั้งบัญชี และยังค้นหา contact ที่ไม่อยู่ในรายการแชตไม่ได้
+
+Commander ควรใช้ `id` เป็น identity หลัก ส่วน `name` ใช้แสดงผลหรือช่วยเลือกเท่านั้น ถ้าชื่อซ้ำต้องขอให้ผู้ใช้เลือกจาก ID ห้ามเดาว่าเป็นคนเดียวกัน
 
 ### เปิดแชต
 
-`read_chat` และ `send_reply` รับ `chat_id` และ content script พยายามเลือก conversation ที่มองเห็นได้ แต่ยังไม่มี method ชื่อ `open_chat` ที่รับชื่อบุคคลแบบทั่วไป Commander ควรเรียก `list_chats` ก่อน แล้วขอผู้ใช้เลือกเมื่อ match ได้หลายรายการ
+`open_chat` implement แล้ว รับ `chat_id` หรือ `chat_name` อย่างใดอย่างหนึ่ง ถ้าสำเร็จจะคืน `{success:true,chat:{id,name},url}` ชื่อ match แบบไม่สนตัวพิมพ์ แต่ต้องตรงทั้งชื่อ ถ้าไม่พบหรือพบชื่อซ้ำจะ fail แทนการเลือกเอง
+
+Commander ควรเรียก `list_contacts` ก่อน แล้วใช้ `chat_id` เมื่อทำได้ ถ้ายังไม่มี Messenger tab ระบบจะ auto-open และรอ content script พร้อมก่อนหา conversation แต่ยังเปิดได้เฉพาะ conversation ที่ UI render/mองเห็นอยู่
 
 ### อ่านแชต
 
@@ -207,8 +217,9 @@ Scheduler อยู่ใน Commander process เก็บเวลา timezone
 |---|---|---|
 | bridge ไม่ทำงาน | health connect ไม่ได้ | backoff, แจ้ง operator, ไม่รับ write job |
 | extension/native host หลุด | health 503 หรือ JSON-RPC `-32000` | รอ Phase 1 reconnect ถ้า timeout ให้หยุด queue |
-| ไม่มี Facebook/Messenger tab | `-32001` | ขอผู้ใช้เปิด tab ไม่เปิด URL/ล็อกอินแทนเอง |
-| content script ติดต่อไม่ได้ | `-32002` | refresh/reload แบบมีคนรับรู้ แล้ว retry read ครั้งเดียว |
+| auto-open แล้ว page โหลดไม่จบ | `-32002` พร้อม detail เรื่อง tab load timeout/closed | ตรวจ network/browser state แล้ว retry read แบบ bounded ห้าม retry write อัตโนมัติ |
+| ยังไม่ได้ login หรือ content script ไม่พร้อม | `-32002` พร้อม detail เรื่อง content readiness | ขอผู้ใช้ login/ตรวจหน้าเว็บ แล้ว retry read ครั้งเดียว |
+| conversation ไม่อยู่ใน UI หรือชื่อซ้ำ | `open_chat` error `-32013` | เรียก `list_contacts` ใหม่ ใช้ exact `chat_id` หรือขอผู้ใช้เลือก |
 | browser request timeout | `-32003` | mark UNKNOWN และห้าม retry write อัตโนมัติ |
 | Commander crash หลังส่งข้อความ | audit มี SENT แต่ไม่มี VERIFIED | re-read UI, ตรวจ duplicate, ส่งต่อให้คนตัดสิน |
 | rate limit/circuit breaker ทำงาน | policy event | pause scope นั้นจนถึง reset หรือ human override |
@@ -227,7 +238,7 @@ Trace หนึ่งเส้นต้องตามได้จาก `run_id
 
 ### Phase A: Read-only Commander
 
-ทำ local process, bridge client, health gate, authentication, audit และคำสั่ง `read_feed`/`list_chats`/`read_chat` ไม่มี scheduler และไม่มี write
+ทำ local process, bridge client, health gate, authentication และ audit ครอบคำสั่ง read/navigation ที่มีแล้ว: `open_facebook`, `open_messenger`, `read_feed`, `list_chats`, `list_contacts`, `open_chat` และ `read_chat` ไม่มี scheduler และไม่มี write
 
 ### Phase B: Human-approved write
 
@@ -256,6 +267,7 @@ Trace หนึ่งเส้นต้องตามได้จาก `run_id
 - packaging/supervision ของ Commander process บน Linux, macOS และ Windows
 - model provider, credential storage, cost ceiling และ behavior เมื่อ model unavailable
 - เกณฑ์เปิด auto-send จาก Phase C ไป Phase D
-- contract ของ method ใหม่ เช่น `open_chat`, `search_contacts` และ `get_unread` ซึ่งยังไม่มีใน Phase 1
+- contract ของ method ใหม่ เช่น `search_contacts` และ `get_unread` ซึ่งยังไม่มีใน extension
+- เกณฑ์ live verification ของ `open_facebook`, `open_messenger`, `list_contacts` และ `open_chat` กับบัญชีจริง โดยไม่ใช้ contact เป็น write-test target
 
 การตัดสินใจพวกนี้ต้องเสร็จก่อน Commander ได้สิทธิ์เขียนแบบอัตโนมัติ ส่วน read-only prototype เริ่มได้ทันทีบน transport Native Messaging ของ Phase 1
